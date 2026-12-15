@@ -109,7 +109,8 @@ const ICO = {
   eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>',
   eyeOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3l18 18M10.6 10.6a3 3 0 1 0 4.2 4.2M9.9 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.5 17.5 0 0 1-3.2 4.2M6.6 6.6C4 8.3 2 12 2 12s3.5 7 10 7a9.8 9.8 0 0 0 4.4-1"/></svg>',
   cart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path stroke-linecap="round" stroke-linejoin="round" d="M2.5 4h2.2l1.9 9.6a1.5 1.5 0 0 0 1.47 1.2h8.86a1.5 1.5 0 0 0 1.46-1.15L20 7.5H6.1"/><circle cx="9.2" cy="19.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="16.8" cy="19.5" r="1.4" fill="currentColor" stroke="none"/></svg>',
-  refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:16px;height:16px"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h5M20 20v-5h-5M5.6 15a8 8 0 0 0 14-2M18.4 9a8 8 0 0 0-14 2"/></svg>'
+  refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:16px;height:16px"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h5M20 20v-5h-5M5.6 15a8 8 0 0 0 14-2M18.4 9a8 8 0 0 0-14 2"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0v13a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V6h12zM10 11v6M14 11v6"/></svg>'
 };
 
 // ---------------- KERANJANG BELANJA ----------------
@@ -1538,6 +1539,7 @@ screens.achats = () => ({
             ${S.typingBy[t.customerId] === 'customer' ? 'Sedang membalas<span class="dots"><span>.</span><span>.</span><span>.</span><span>.</span><span>.</span></span>' : snippet(t.last)}
           </div>
         </div>
+        <button type="button" class="red-soft icon-btn" style="width:34px;height:34px;border-radius:10px" data-act="delchat" data-id="${t.customerId}" data-name="${esc(t.name)}" title="Hapus Riwayat Chat">${ICO.trash}</button>
         ${t.unread ? `<span class="badge tr">${t.unread}</span>` : ''}
       </div>`).join('')}</div>`
     : '<div class="card c col" style="padding:32px 18px"><div style="font-size:36px">💬</div><div class="b">Belum ada pesan masuk</div><div class="mu">Klik pesan pelanggan yang masuk di sini untuk mulai membalas atau menelepon.</div></div>'
@@ -1567,7 +1569,10 @@ function chatScreen(admin) {
         <button class="sec icon-btn" data-go="${admin ? 'achats' : 'profil'}">${ICO.back}</button>
         <img class="av" src="${peer.avatar ? imgSrc(peer.avatar) : defAv(peer.name)}" referrerpolicy="no-referrer" decoding="async" onerror="this.onerror=null;this.src='${defAv(peer.name)}'" style="width:38px;height:38px" alt="">
         <h1>${esc(peer.name)}<small>${admin ? `ID: ${c.customerId} • Privat` : '<span class="live-dot"></span>Online • Dusun Cepaka'}</small></h1>
-        <button class="call-hdr-btn icon-btn" data-act="startcall" title="Telepon Privat">${ICO.phoneFill}</button>
+        <div class="row" style="gap:6px;flex:none">
+          ${admin ? `<button type="button" class="red-soft icon-btn" data-act="delchat" data-id="${c.customerId}" data-name="${esc(peer.name)}" title="Hapus Semua Chat">${ICO.trash}</button>` : ''}
+          <button class="call-hdr-btn icon-btn" data-act="startcall" title="Telepon Privat">${ICO.phoneFill}</button>
+        </div>
       </header>
       <div class="chat" id="chatbox"></div>
       <div class="typing" id="typing"></div>
@@ -1629,7 +1634,8 @@ function renderChatBody() {
     if (m.productRef) parts.push(`<div class="pcard"><b>Konfirmasi Barang</b><br>${esc(m.productRef.product)} ×${m.productRef.qty} • ${esc(m.productRef.orderId)}</div>`);
     if (m.media) parts.push(`<img class="m" src="${imgSrc(m.media)}" loading="lazy" decoding="async" alt="Lampiran">`);
     if (m.text) parts.push(`<div class="btxt">${esc(m.text)}</div>`);
-    parts.push(`<div class="meta"><span>${hm(m.ts)}</span>${mine ? `<span class="tick ${read ? 'rd' : ''}">✓✓</span>` : ''}</div>`);
+    const delBtn = isAdmin() ? `<button type="button" class="msg-del" data-act="delmsg" data-id="${m.id}" title="Hapus pesan">✕</button>` : '';
+    parts.push(`<div class="meta">${delBtn}<span>${hm(m.ts)}</span>${mine ? `<span class="tick ${read ? 'rd' : ''}">✓✓</span>` : ''}</div>`);
     h += `<div class="bub ${mine ? 'me' : 'you'}">${parts.join('')}</div>`;
   }
   box.innerHTML = h || '<div class="day">Mulai percakapan privat dengan KWT Sejahtera</div>';
@@ -2020,6 +2026,33 @@ const actions = {
   },
   async chatcust(t) { await openChat(t.dataset.id); go('achat'); },
   async openthread(t) { await openChat(t.dataset.id); go('achat'); },
+  delchat: t => {
+    const cid = t.dataset.id;
+    const nm = t.dataset.name || cid;
+    openModal(`<div class="col c" style="gap:10px">
+      <div style="font-size:32px">🗑️</div>
+      <div class="b" style="font-size:16px">Hapus Chat dengan "${esc(nm)}"?</div>
+      <div class="mu">Seluruh riwayat pesan dengan pelanggan ini akan dihapus permanen.</div>
+      <div class="grid2"><button type="button" class="sec" id="dc-x">Batal</button><button type="button" class="red" id="dc-ok">Ya, Hapus</button></div>
+    </div>`);
+    document.getElementById('dc-x').onclick = closeModal;
+    document.getElementById('dc-ok').onclick = async () => {
+      closeModal();
+      await api('/chat/' + encodeURIComponent(cid), 'DELETE');
+      if (S.chat?.customerId === cid) S.chat = null;
+      await loadChatSummary().catch(() => 0);
+      toast('Riwayat chat dihapus');
+      if (S.screen === 'achat') go('achats'); else render();
+    };
+  },
+  async delmsg(t) {
+    const id = +t.dataset.id;
+    await api('/chat/msg/' + id, 'DELETE');
+    if (S.chat) S.chat.messages = S.chat.messages.filter(m => m.id !== id);
+    await loadChatSummary().catch(() => 0);
+    renderChatBody();
+    toast('Pesan dihapus');
+  },
   star: t => {
     const labels = ['', 'Sangat Kurang', 'Kurang', 'Cukup Baik', 'Bagus', 'Sangat Puas!'];
     S.rev = +t.dataset.v;

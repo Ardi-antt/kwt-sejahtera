@@ -634,6 +634,26 @@ async function api(req, res, url) {
     emit('typing', { customerId: cid, by: null });
     return send(res, 200, { message: msg });
   }
+  if ((m = url.pathname.match(/^\/api\/chat\/msg\/(\d+)$/)) && req.method === 'DELETE') {
+    if (!needAdmin()) return;
+    const msg = db.messages.find(x => x.id === +m[1]);
+    if (!msg) return send(res, 404, { error: 'Pesan tidak ditemukan' });
+    db.messages = db.messages.filter(x => x.id !== msg.id);
+    save();
+    emit('chat', { customerId: msg.customerId, readReceipt: true, deleted: true }, { toUser: msg.customerId, toAdmins: true });
+    return send(res, 200, { ok: true });
+  }
+  if ((m = url.pathname.match(/^\/api\/chat\/([^/]+)$/)) && req.method === 'DELETE') {
+    if (!needAdmin()) return;
+    const cid = decodeURIComponent(m[1]);
+    const before = db.messages.length;
+    db.messages = db.messages.filter(x => x.customerId !== cid);
+    const removed = before - db.messages.length;
+    save();
+    emit('typing', { customerId: cid, by: null });
+    emit('chat', { customerId: cid, readReceipt: true, deleted: true }, { toUser: cid, toAdmins: true });
+    return send(res, 200, { ok: true, removed });
+  }
   if (route === 'POST /api/typing') {
     if (!needAuth()) return;
     const cid = me.role === 'admin' ? body.customerId : me.id;
