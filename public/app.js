@@ -277,10 +277,10 @@ async function loadChatSummary() {
 
 function connectSSE() {
   if (S.es) S.es.close();
-  if (!S.token) return;
-  S.es = new EventSource(BASE + '/api/events?token=' + S.token);
+  S.es = new EventSource(BASE + '/api/events' + (S.token ? '?token=' + encodeURIComponent(S.token) : ''));
   S.es.addEventListener('products', () => api('/products').then(r => { S.products = r.products; softRender(); }));
   S.es.addEventListener('orders', e => {
+    if (!S.user) return;
     const d = JSON.parse(e.data || '{}');
     if (d.action === 'updated' && !isAdmin()) toast(`🔔 Pesanan ${d.orderId}: ${d.status}`);
     if (d.action === 'created' && isAdmin()) toast(`🧾 Pesanan baru masuk: ${d.orderId}`);
@@ -290,41 +290,49 @@ function connectSSE() {
       softRender();
     });
   });
-  S.es.addEventListener('cashflow', () => Promise.all([
-    api('/cashflow').then(r => S.cashflow = r.cashflow),
-    api('/dashboard').then(d => S.dash = d)
-  ]).then(softRender));
+  S.es.addEventListener('cashflow', () => {
+    if (!isAdmin()) return;
+    Promise.all([
+      api('/cashflow').then(r => S.cashflow = r.cashflow),
+      api('/dashboard').then(d => S.dash = d)
+    ]).then(softRender);
+  });
   S.es.addEventListener('chat', async e => {
+    if (!S.user) return;
     const d = JSON.parse(e.data || '{}');
     await loadChatSummary();
     const viewing = S.chat && (isAdmin() ? S.chat.customerId === d.customerId : true) && ['chat', 'achat'].includes(S.screen);
-    if (viewing) await openChat(S.chat.customerId, true);
-    else {
-      const fromOther = (isAdmin() && d.from === 'customer') || (!isAdmin() && d.from === 'admin');
+    if (viewing) {
+      await openChat(S.chat.customerId, true, !!d.readReceipt);
+    } else {
+      const fromOther = !d.readReceipt && ((isAdmin() && d.from === 'customer') || (!isAdmin() && d.from === 'admin'));
       if (fromOther && d.type !== 'call') toast('💬 Pesan baru masuk');
       softRender();
     }
   });
   S.es.addEventListener('typing', e => {
+    if (!S.user) return;
     const d = JSON.parse(e.data);
     S.typingBy[d.customerId] = d.by;
     if (S.chat && S.chat.customerId === d.customerId) { S.typing = d.by; updateTyping(); }
     if (isAdmin() && S.screen === 'achats') softRender();
   });
-  S.es.addEventListener('call', e => onCallEvent(JSON.parse(e.data)));
+  S.es.addEventListener('call', e => { if (S.user) onCallEvent(JSON.parse(e.data)); });
 }
 
 function softRender() {
-  if (!['chat', 'achat', 'login', 'signup', 'editprofil', 'order', 'rate'].includes(S.screen)) render();
+  const skip = ['chat', 'achat', 'login', 'signup', 'editprofil', 'rate'];
+  if (!isAdmin()) skip.push('order');
+  if (!skip.includes(S.screen)) render();
 }
 
 function doLogout(silent) {
   if (S.token && !silent) api('/logout', 'POST').catch(() => 0);
   S.token = null; S.user = null;
   localStorage.removeItem('token');
-  S.es && S.es.close();
   S.orders = []; S.chat = null; S.unread = 0; S.threads = [];
   document.body.classList.remove('admin');
+  connectSSE();
   go('home');
   if (!silent) toast('Berhasil keluar dari akun');
 }
@@ -1258,10 +1266,10 @@ screens.achats = () => ({
 screens.achat = () => chatScreen(true);
 screens.chat = () => chatScreen(false);
 
-async function openChat(cid, soft) {
+async function openChat(cid, soft, skipRead) {
   const r = await api('/chat?customerId=' + (cid || ''));
   S.chat = r;
-  await api('/chat/read', 'POST', { customerId: r.customerId }).catch(() => 0);
+  if (!skipRead) await api('/chat/read', 'POST', { customerId: r.customerId }).catch(() => 0);
   await loadChatSummary();
   if (soft) renderChatBody();
 }

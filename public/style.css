@@ -90,7 +90,8 @@ button.icon-btn{width:40px;height:40px;padding:0;border-radius:12px;flex:none}
   width:100%;height:100%;display:flex;flex-direction:column;
   background:var(--bg);position:relative;overflow:hidden;
 }
-.pane{flex:1;display:flex;flex-direction:column;min-height:0;min-width:0;position:relative;background:var(--bg)}
+.pane{flex:1;display:flex;flex-direction:column;min-height:0;min-width:0;position:relative;background:var(--bg);order:1}
+body.admin .nav{order:2}
 .top-nav{display:none;align-items:center;gap:4px}
 .top-nav button{
   background:transparent;color:var(--mu);box-shadow:none;padding:8px 13px;border-radius:10px;

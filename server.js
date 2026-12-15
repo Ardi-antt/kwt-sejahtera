@@ -347,16 +347,17 @@ async function api(req, res, url) {
     if (!needAuth()) return;
     if (body.username && db.users.some(u => u.id !== me.id && u.username.toLowerCase() === body.username.toLowerCase())) return send(res, 400, { error: 'Username sudah dipakai' });
     for (const k of ['username', 'name', 'phone', 'email', 'address', 'lat', 'lng', 'avatar']) if (body[k] !== undefined) me[k] = body[k];
-    save(); return send(res, 200, { user: pub(me) });
+    save();
+    if (me.role === 'customer') emit('chat', { customerId: me.id, readReceipt: true }, { toAdmins: true });
+    return send(res, 200, { user: pub(me) });
   }
   if (route === 'GET /api/config') return send(res, 200, { kwt: KWT_COORD, googleClientId: getEnv('GOOGLE_CLIENT_ID') });
 
-  // ---- EVENTS (SSE) ----
+  // ---- EVENTS (SSE: tamu tetap dapat update produk realtime, data privat hanya untuk user/admin terkait) ----
   if (route === 'GET /api/events') {
-    if (!needAuth()) return;
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no', 'Access-Control-Allow-Origin': '*' });
     res.write('retry: 2000\n\n');
-    const c = { res, userId: me.id, role: me.role };
+    const c = { res, userId: me ? me.id : null, role: me ? me.role : 'guest' };
     clients.add(c);
     const ping = setInterval(() => res.write(': ping\n\n'), 25000);
     req.on('close', () => { clearInterval(ping); clients.delete(c); });
@@ -424,6 +425,7 @@ async function api(req, res, url) {
     if (!o || !ST.includes(body.status)) return send(res, 400, { error: 'Data tidak valid' });
     if (o.status === body.status) return send(res, 200, { order: o });
     if (body.status === 'Dibatalkan' && o.status !== 'Dibatalkan') { const p = db.products.find(x => x.id === o.productId); if (p) p.stock += o.qty; }
+    else if (o.status === 'Dibatalkan' && body.status !== 'Dibatalkan') { const p = db.products.find(x => x.id === o.productId); if (p) p.stock = Math.max(0, p.stock - o.qty); }
     o.status = body.status;
     o.updated = Date.now();
     if (body.status === 'Selesai' && !db.cashflow.some(c => c.orderId === o.id)) {
@@ -483,8 +485,18 @@ async function api(req, res, url) {
   if (route === 'POST /api/chat/read') {
     if (!needAuth()) return;
     const cid = me.role === 'admin' ? body.customerId : me.id;
-    for (const x of db.messages) if (x.customerId === cid) { if (me.role === 'admin' && x.from === 'customer') x.readByAdmin = true; if (me.role !== 'admin' && x.from === 'admin') x.readByCustomer = true; }
-    save(); emit('chat', { customerId: cid }, { toUser: cid, toAdmins: true }); return send(res, 200, { ok: true });
+    let changed = false;
+    for (const x of db.messages) {
+      if (x.customerId === cid) {
+        if (me.role === 'admin' && x.from === 'customer' && !x.readByAdmin) { x.readByAdmin = true; changed = true; }
+        if (me.role !== 'admin' && x.from === 'admin' && !x.readByCustomer) { x.readByCustomer = true; changed = true; }
+      }
+    }
+    if (changed) {
+      save();
+      emit('chat', { customerId: cid, readReceipt: true }, { toUser: cid, toAdmins: true });
+    }
+    return send(res, 200, { ok: true, changed });
   }
   if (route === 'POST /api/chat') {
     if (!needAuth()) return;
