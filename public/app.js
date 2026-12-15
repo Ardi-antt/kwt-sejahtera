@@ -83,11 +83,14 @@ const greeting = () => {
   return 'Selamat Malam';
 };
 
-const catVisual = cat => {
-  const c = (cat || '').toLowerCase();
-  if (c.includes('sayur')) return { cls: 'cat-sayur', art: '🥬' };
-  if (c.includes('olahan')) return { cls: 'cat-olahan', art: '🍘' };
-  if (c.includes('bibit')) return { cls: 'cat-bibit', art: '🌱' };
+const catVisual = (cat, name = '') => {
+  const s = `${cat || ''} ${name || ''}`.toLowerCase();
+  if (s.includes('ayam')) return { cls: 'cat-olahan', art: '🍗' };
+  if (s.includes('pempek')) return { cls: 'cat-olahan', art: '🥟' };
+  if (s.includes('asap') || s.includes('panggang')) return { cls: 'cat-olahan', art: '🐟' };
+  if (s.includes('lele') || s.includes('nila') || s.includes('gabus') || s.includes('ikan')) return { cls: 'cat-bibit', art: '🐟' };
+  if (s.includes('sayur')) return { cls: 'cat-sayur', art: '🥬' };
+  if (s.includes('bibit')) return { cls: 'cat-bibit', art: '🌱' };
   return { cls: '', art: '🌿' };
 };
 
@@ -466,7 +469,7 @@ function filteredProducts() {
 }
 
 function prodCard(p) {
-  const v = catVisual(p.category);
+  const v = catVisual(p.category, p.name);
   const low = p.stock <= 5;
   return `<div class="p-card" data-go="detail" data-p='{"id":${p.id}}'>
     <div class="p-thumb ${v.cls}">
@@ -520,7 +523,7 @@ screens.home = () => {
 
       <div class="search-wrap">
         ${ICO.search}
-        <input id="q-search" value="${esc(S.search)}" placeholder="Cari keripik, sayur segar, bibit...">
+        <input id="q-search" value="${esc(S.search)}" placeholder="Cari lele marinasi, nila asap, ayam ungkep...">
         <button class="clr" id="clr-search" data-act="clrsearch" style="${S.search ? '' : 'display:none'}">✕</button>
       </div>
 
@@ -577,7 +580,7 @@ screens.ekatalog = () => {
 screens.detail = () => {
   const p = S.products.find(x => x.id === S.params.id);
   if (!p) return { title: 'Detail Produk', backTo: 'ekatalog', html: '<div class="card c mu">Produk tidak ditemukan</div>' };
-  const vis = catVisual(p.category);
+  const vis = catVisual(p.category, p.name);
   const stockPct = Math.min(100, Math.round((p.stock / 40) * 100));
   return {
     title: 'Detail Produk',
@@ -1046,7 +1049,7 @@ function renderAdminProdCards() {
   const q = S.adminProdSearch.trim().toLowerCase();
   const list = S.products.filter(p => !q || p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q));
   return list.map(p => {
-    const vis = catVisual(p.category);
+    const vis = catVisual(p.category, p.name);
     return `<div class="card row" style="align-items:flex-start">
       <div class="p-thumb ${vis.cls}" style="width:68px;height:68px;border-radius:12px;flex:none">
         ${p.image ? `<img src="${p.image}" alt="">` : `<span style="font-size:28px">${vis.art}</span>`}
@@ -1797,13 +1800,13 @@ const actions = {
           <div class="p-thumb" id="p-prev" style="width:64px;height:64px;border-radius:12px;flex:none">${p.image ? `<img src="${p.image}">` : '<span style="font-size:26px">🌿</span>'}</div>
           <button type="button" class="sec sm" id="p-img">📷 Pilih Foto Produk</button>
         </div>
-        <label>Nama Produk</label><input id="p-nm" value="${esc(p.name)}" placeholder="Contoh: Keripik Bayam KWT">
-        <label>Kategori</label><input id="p-ct" value="${esc(p.category)}" placeholder="Olahan / Sayur Segar / Bibit">
+        <label>Nama Produk</label><input id="p-nm" value="${esc(p.name)}" placeholder="Contoh: Lele Marinasi">
+        <label>Kategori</label><input id="p-ct" value="${esc(p.category)}" placeholder="Ikan Marinasi / Ikan Asap / Olahan Ayam / Olahan Ikan">
         <div class="grid2">
           <div><label>Harga (Rp)</label><input id="p-pr" type="number" value="${p.price}"></div>
           <div><label>Stok</label><input id="p-st" type="number" value="${p.stock}"></div>
         </div>
-        <label>Satuan</label><input id="p-un" value="${esc(p.unit)}" placeholder="bungkus / ikat / toples">
+        <label>Satuan</label><input id="p-un" value="${esc(p.unit)}" placeholder="pack / porsi / ekor / kg">
         <label>Deskripsi</label><textarea id="p-ds" rows="2">${esc(p.desc)}</textarea>
         <div class="grid2" style="margin-top:8px">
           <button type="button" class="sec" id="p-c">Batal</button>
