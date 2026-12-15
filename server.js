@@ -80,7 +80,8 @@ function seed() {
       avatar: ''
     }],
     products: [],
-    orders: [], messages: [], cashflow: [], sessions: {}
+    orders: [], messages: [], cashflow: [], sessions: {},
+    settings: { qrisImage: '', qrisName: 'KWT Sejahtera Cepaka' }
   };
 }
 let pgPool = null;
@@ -106,6 +107,7 @@ async function initStorage() {
     try { db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch { db = seed(); await persistNow(); }
     console.log('  Storage : File lokal (' + DB_FILE + ')');
   }
+  if (!db.settings) db.settings = { qrisImage: '', qrisName: 'KWT Sejahtera Cepaka' };
 }
 
 async function persistNow() {
@@ -397,7 +399,25 @@ async function api(req, res, url) {
     if (me.role === 'customer') emit('chat', { customerId: me.id, readReceipt: true }, { toAdmins: true });
     return send(res, 200, { user: pub(me) });
   }
-  if (route === 'GET /api/config') return send(res, 200, { kwt: KWT_COORD, googleClientId: getEnv('GOOGLE_CLIENT_ID') });
+  if (route === 'GET /api/config') {
+    const q = db.settings || {};
+    return send(res, 200, {
+      kwt: KWT_COORD,
+      googleClientId: getEnv('GOOGLE_CLIENT_ID'),
+      qris: { image: q.qrisImage || '', name: q.qrisName || 'KWT Sejahtera Cepaka' }
+    });
+  }
+  if (route === 'PUT /api/qris') {
+    if (!needAdmin()) return;
+    const image = body.image === '' ? '' : String(body.image || '');
+    if (image && !image.startsWith('data:image/')) return send(res, 400, { error: 'Format gambar QRIS tidak valid' });
+    const name = String(body.name || 'KWT Sejahtera Cepaka').trim().slice(0, 60) || 'KWT Sejahtera Cepaka';
+    db.settings = { ...(db.settings || {}), qrisImage: image, qrisName: name };
+    save();
+    const qris = { image: db.settings.qrisImage, name: db.settings.qrisName };
+    emit('config', { qris });
+    return send(res, 200, { qris });
+  }
 
   // ---- EVENTS (SSE: tamu tetap dapat update produk realtime, data privat hanya untuk user/admin terkait) ----
   if (route === 'GET /api/events') {
@@ -499,6 +519,20 @@ async function api(req, res, url) {
     o.updated = Date.now();
     save();
     emit('orders', { orderId: o.id, status: o.status, action: 'proof' }, { toUser: me.id, toAdmins: true });
+    return send(res, 200, { order: o });
+  }
+  if ((m = url.pathname.match(/^\/api\/orders\/(KWT-\d+)\/cancel$/)) && req.method === 'PUT') {
+    if (!needAuth()) return;
+    const o = db.orders.find(x => x.id === m[1] && x.customerId === me.id);
+    if (!o) return send(res, 404, { error: 'Pesanan tidak ditemukan' });
+    if (o.status !== 'Menunggu Konfirmasi') return send(res, 400, { error: 'Pesanan yang sudah diproses tidak dapat dibatalkan' });
+    const oItems = Array.isArray(o.items) && o.items.length ? o.items : [{ productId: o.productId, qty: o.qty }];
+    oItems.forEach(it => { const p = db.products.find(x => x.id === it.productId); if (p) p.stock += it.qty; });
+    o.status = 'Dibatalkan';
+    o.updated = Date.now();
+    save();
+    emit('orders', { orderId: o.id, status: o.status, action: 'updated' }, { toUser: me.id, toAdmins: true });
+    emit('products');
     return send(res, 200, { order: o });
   }
   if ((m = url.pathname.match(/^\/api\/orders\/(KWT-\d+)\/status$/)) && req.method === 'PUT') {
@@ -680,7 +714,19 @@ async function api(req, res, url) {
     const masuk = db.cashflow.filter(c => c.type === 'masuk').reduce((a, c) => a + c.amount, 0);
     const keluar = db.cashflow.filter(c => c.type === 'keluar').reduce((a, c) => a + c.amount, 0);
     const byStatus = {}; db.orders.forEach(o => byStatus[o.status] = (byStatus[o.status] || 0) + 1);
-    return send(res, 200, { orders: db.orders.length, today: db.orders.filter(o => new Date(o.ts).toISOString().slice(0, 10) === today).length, byStatus, masuk, keluar, saldo: masuk - keluar, customers: db.users.filter(u => u.role === 'customer').length, lowStock: db.products.filter(p => p.stock <= 5).map(p => p.name) });
+    const salesMap = {};
+    for (const o of db.orders) {
+      if (o.status === 'Dibatalkan') continue;
+      const items = Array.isArray(o.items) && o.items.length ? o.items : [{ productId: o.productId, name: o.product, price: o.unitPrice, qty: o.qty }];
+      for (const it of items) {
+        const k = it.name || ('Produk #' + it.productId);
+        salesMap[k] = salesMap[k] || { name: k, qty: 0, revenue: 0 };
+        salesMap[k].qty += +it.qty || 0;
+        salesMap[k].revenue += (+it.price || 0) * (+it.qty || 0);
+      }
+    }
+    const topProducts = Object.values(salesMap).sort((a, b) => b.qty - a.qty).slice(0, 5);
+    return send(res, 200, { orders: db.orders.length, today: db.orders.filter(o => new Date(o.ts).toISOString().slice(0, 10) === today).length, byStatus, masuk, keluar, saldo: masuk - keluar, customers: db.users.filter(u => u.role === 'customer').length, lowStock: db.products.filter(p => p.stock <= 5).map(p => p.name), topProducts });
   }
   return send(res, 404, { error: 'Endpoint tidak ditemukan' });
 }

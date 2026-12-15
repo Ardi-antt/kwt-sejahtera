@@ -78,7 +78,13 @@ button:disabled{opacity:.48;cursor:not-allowed;box-shadow:none}
   border:2px solid currentColor;border-top-color:transparent;
   animation:spin .7s linear infinite;
 }
+.spinning{animation:spin .7s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
+.net-banner{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:7px 14px;background:#fef3c7;color:#92400e;border-bottom:1px solid #fde68a;
+  font-size:12px;font-weight:600;
+}
 .skel{
   background:linear-gradient(90deg,#eef2f6 25%,#f8fafc 50%,#eef2f6 75%);
   background-size:200% 100%;
@@ -579,7 +585,9 @@ tr:last-child td{border-bottom:0}
 .modal{
   position:fixed;inset:0;background:rgba(15,23,42,.52);
   z-index:80;display:flex;align-items:flex-end;justify-content:center;
+  animation:modalFade .14s ease both;
 }
+@keyframes modalFade{from{opacity:0}to{opacity:1}}
 .modal-box{
   background:#ffffff;border:1px solid var(--bd);width:100%;max-width:500px;
   border-radius:22px 22px 0 0;padding:18px 18px calc(18px + var(--sab));max-height:90dvh;overflow-y:auto;

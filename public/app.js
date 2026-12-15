@@ -36,6 +36,8 @@ const S = {
   kasCat: '',
   returnOrder: null,
   loading: true,
+  online: navigator.onLine !== false,
+  qris: { image: '', name: 'KWT Sejahtera Cepaka' },
   cart: (() => { try { return JSON.parse(localStorage.getItem('kwt_cart') || '[]'); } catch { return []; } })(),
   forgot: { sent: false, email: '', delivery: '', code: '', cooldown: 0 }
 };
@@ -106,7 +108,8 @@ const ICO = {
   send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:18px;height:18px"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>',
   eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>',
   eyeOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3l18 18M10.6 10.6a3 3 0 1 0 4.2 4.2M9.9 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.5 17.5 0 0 1-3.2 4.2M6.6 6.6C4 8.3 2 12 2 12s3.5 7 10 7a9.8 9.8 0 0 0 4.4-1"/></svg>',
-  cart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="9" cy="20" r="1.5"/><circle cx="17" cy="20" r="1.5"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h9.2a1 1 0 0 0 1-.8L20 8H6.2"/></svg>'
+  cart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="9" cy="20" r="1.5"/><circle cx="17" cy="20" r="1.5"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h9.2a1 1 0 0 0 1-.8L20 8H6.2"/></svg>',
+  refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:16px;height:16px"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h5M20 20v-5h-5M5.6 15a8 8 0 0 0 14-2M18.4 9a8 8 0 0 0-14 2"/></svg>'
 };
 
 // ---------------- KERANJANG BELANJA ----------------
@@ -166,25 +169,6 @@ const catVisual = (cat, name = '') => {
   if (s.includes('bibit')) return { cls: 'cat-bibit', art: '🌱' };
   return { cls: '', art: '🌿' };
 };
-
-const qrisSvg = () => `<svg viewBox="0 0 120 120" width="150" height="150" aria-label="QRIS KWT Sejahtera">
-  <rect width="120" height="120" fill="#fff"/>
-  <rect x="8" y="8" width="28" height="28" rx="3" fill="none" stroke="#0f172a" stroke-width="5"/><rect x="16" y="16" width="12" height="12" fill="#0f172a"/>
-  <rect x="84" y="8" width="28" height="28" rx="3" fill="none" stroke="#0f172a" stroke-width="5"/><rect x="92" y="16" width="12" height="12" fill="#0f172a"/>
-  <rect x="8" y="84" width="28" height="28" rx="3" fill="none" stroke="#0f172a" stroke-width="5"/><rect x="16" y="92" width="12" height="12" fill="#0f172a"/>
-  <g fill="#0f172a">
-    <rect x="44" y="8" width="8" height="8"/><rect x="56" y="8" width="8" height="16"/><rect x="68" y="16" width="8" height="8"/>
-    <rect x="44" y="24" width="16" height="8"/><rect x="68" y="28" width="8" height="12"/><rect x="8" y="44" width="12" height="8"/>
-    <rect x="28" y="44" width="8" height="16"/><rect x="44" y="44" width="8" height="8"/><rect x="68" y="44" width="12" height="8"/>
-    <rect x="88" y="44" width="8" height="16"/><rect x="104" y="44" width="8" height="8"/><rect x="8" y="60" width="8" height="16"/>
-    <rect x="20" y="64" width="16" height="8"/><rect x="44" y="68" width="12" height="8"/><rect x="64" y="64" width="12" height="12"/>
-    <rect x="84" y="68" width="12" height="8"/><rect x="104" y="60" width="8" height="16"/><rect x="44" y="84" width="8" height="12"/>
-    <rect x="56" y="84" width="16" height="8"/><rect x="76" y="84" width="8" height="16"/><rect x="92" y="84" width="8" height="8"/>
-    <rect x="104" y="84" width="8" height="28"/><rect x="44" y="104" width="24" height="8"/><rect x="84" y="104" width="12" height="8"/>
-  </g>
-  <rect x="49" y="49" width="22" height="22" rx="4" fill="#10b981"/>
-  <text x="60" y="63" text-anchor="middle" fill="#fff" font-size="8" font-weight="800" font-family="sans-serif">KWT</text>
-</svg>`;
 
 function toast(t) {
   const el = document.getElementById('toast');
@@ -342,6 +326,7 @@ async function boot() {
     const cfg = await api('/config');
     S.kwt = cfg.kwt;
     S.googleClientId = cfg.googleClientId || '';
+    if (cfg.qris) S.qris = cfg.qris;
   } catch {
     toast('Gagal terhubung ke server. Periksa koneksi internet Anda.');
   }
@@ -428,7 +413,19 @@ function connectSSE() {
     if (isAdmin() && S.screen === 'achats') softRender();
   });
   S.es.addEventListener('call', e => { if (S.user) onCallEvent(JSON.parse(e.data)); });
+  S.es.addEventListener('config', e => {
+    const d = JSON.parse(e.data || '{}');
+    if (d.qris) S.qris = d.qris;
+    softRender();
+  });
 }
+
+window.addEventListener('offline', () => { S.online = false; softRender(); });
+window.addEventListener('online', () => {
+  S.online = true;
+  toast('Koneksi tersambung, menyinkronkan data...');
+  loadAll().then(() => { connectSSE(); softRender(); });
+});
 
 function softRender() {
   const skip = ['chat', 'achat', 'login', 'signup', 'forgot', 'editprofil', 'rate', 'kas', 'cart'];
@@ -515,10 +512,12 @@ function render() {
   </header>`;
 
   document.body.dataset.scr = scr;
+  const netBanner = !S.online ? `<div class="net-banner"><span>Koneksi internet terputus — mencoba menyambung ulang...</span><button type="button" class="xs sec" data-act="syncnow">${ICO.refresh}</button></div>` : '';
   $app.innerHTML = `<div class="shell">
     ${a && (!noNav || scr === 'achat') ? navHtml : ''}
     <div class="pane">
       ${header}
+      ${netBanner}
       ${out.fullBody ? out.html : `<main class="main">${out.html}</main>`}
       ${!a && !noNav ? navHtml : ''}
     </div>
@@ -950,14 +949,23 @@ screens.odetail = () => {
       </div>
 
       ${o.payment === 'qris' && o.status !== 'Dibatalkan' ? `<div class="qris-box">
-        <div class="qris-head"><span class="qris-badge">QRIS</span><span style="font-size:12px;font-weight:700">KWT Sejahtera Cepaka</span></div>
-        ${o.status === 'Menunggu Konfirmasi' ? `${qrisSvg()}<div style="font-size:13px;font-weight:700">${rp(o.total)}</div>` : ''}
+        <div class="qris-head"><span class="qris-badge">QRIS</span><span style="font-size:12px;font-weight:700">${esc(S.qris?.name || 'KWT Sejahtera Cepaka')}</span></div>
+        ${o.status === 'Menunggu Konfirmasi' ? (
+          S.qris?.image
+            ? `<img class="m" src="${imgSrc(S.qris.image)}" decoding="async" style="max-width:210px;max-height:240px;border-radius:10px;border:1px solid var(--bd);cursor:zoom-in" alt="QRIS Toko">
+               <div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap">
+                 <span style="font-size:14px;font-weight:800;color:var(--pl)">${rp(o.total)}</span>
+                 <button type="button" class="xs sec" data-act="copyamount" data-v="${o.total}">📋 Salin Nominal</button>
+               </div>
+               <div class="mu" style="font-size:11.5px">Ketuk gambar QRIS untuk memperbesar / scan, lalu upload bukti transfer.</div>`
+            : `<div style="font-size:12.5px;color:#475569;padding:6px 0">Kode QRIS toko belum diunggah Admin. Silakan hubungi Admin lewat chat untuk info pembayaran QRIS atau upload bukti transfer.</div>
+               <button type="button" class="blue sm" data-act="chatorder" data-id="${o.id}">💬 Minta QRIS via Chat Admin</button>`
+        ) : ''}
         ${o.paymentProof
           ? `<div class="pill" style="margin:2px auto">✓ Bukti pembayaran QRIS terkirim</div>
              <img class="m" src="${imgSrc(o.paymentProof)}" decoding="async" style="max-height:190px;border-radius:10px;cursor:zoom-in;margin:4px auto" alt="Bukti QRIS">
              ${o.status !== 'Selesai' ? `<button type="button" class="sec sm" data-act="uploadproof" data-id="${o.id}">🔄 Ganti Foto Bukti</button>` : ''}`
-          : `<div style="font-size:12px;color:#475569">Scan QRIS menggunakan e-wallet/m-banking, lalu upload bukti transfer di bawah ini agar cepat dikonfirmasi Admin.</div>
-             ${o.status !== 'Selesai' ? `<button type="button" class="full sm" data-act="uploadproof" data-id="${o.id}">📷 Upload Bukti Bayar QRIS</button>` : ''}`}
+          : (o.status !== 'Selesai' ? `<button type="button" class="full sm" data-act="uploadproof" data-id="${o.id}">📷 Upload Bukti Bayar QRIS</button>` : '')}
       </div>` : ''}
 
       ${o.rating ? `<div class="card row"><span class="sp">Penilaian Anda</span><span class="stars">${'★'.repeat(o.rating)}</span></div>` : ''}
@@ -965,6 +973,7 @@ screens.odetail = () => {
       <div class="col">
         <button class="sec full" data-act="receipt" data-id="${o.id}">🧾 Lihat / Cetak Struk</button>
         ${isAdmin() ? '' : `<button class="blue full" data-act="chatorder" data-id="${o.id}">💬 Chat dengan Admin KWT</button>`}
+        ${!isAdmin() && o.status === 'Menunggu Konfirmasi' ? `<button class="red-soft full" data-act="cancelorder" data-id="${o.id}">✕ Batalkan Pesanan</button>` : ''}
         ${!isAdmin() && o.status === 'Selesai' && !o.rating ? `<button class="full" data-go="rate" data-p='{"id":"${o.id}"}'>★ Beri Penilaian Pesanan</button>` : ''}
         ${!isAdmin() ? `<button class="sec full" data-act="reorder" data-id="${o.id}">🔄 Pesan Lagi</button>` : ''}
       </div>
@@ -1283,6 +1292,8 @@ screens.dash = () => {
       <div class="grid2">
         <button class="sec" data-go="produk">📦 Kelola Produk</button>
         <button class="blue" data-go="achats">💬 Inbox Chat${S.unread ? ` (${S.unread})` : ''}</button>
+        <button class="sec" data-act="qrismodal">📱 QRIS (${S.qris?.image ? 'Aktif' : 'Belum'})</button>
+        <button class="sec" data-act="syncnow">${ICO.refresh} Sinkronkan Data</button>
       </div>
 
       ${d.lowStock?.length ? `<div class="card" style="border-color:rgba(244,63,94,.35);background:var(--reds)">
@@ -1343,6 +1354,10 @@ const adminOrders = () => {
     title: 'Kelola Pesanan',
     sub: `${S.orders.length} total pesanan`,
     html: `
+      <div class="row" style="justify-content:space-between;flex-wrap:wrap">
+        <span class="mu">QRIS Toko: <b style="color:${S.qris?.image ? 'var(--pl)' : 'var(--gold)'}">${S.qris?.image ? 'Sudah Diatur' : 'Belum Diatur'}</b></span>
+        <button type="button" class="xs sec" data-act="qrismodal">📱 Atur QRIS Toko</button>
+      </div>
       <div class="tabs">
         ${['Semua', ...STAT].map(s => {
           const n = s === 'Semua' ? S.orders.length : S.orders.filter(o => o.status === s).length;
@@ -1482,6 +1497,16 @@ screens.rekap = () => {
           <tr><th>Bulan</th><th>Masuk</th><th>Keluar</th><th>Saldo</th></tr>
           ${mons.map(m => `<tr><td>${m.k}</td><td style="color:var(--pl)">${rp(m.i)}</td><td style="color:var(--red)">${rp(m.o)}</td><td><b>${rp(m.i - m.o)}</b></td></tr>`).join('') || '<tr><td colspan="4" class="c mu">Belum ada transaksi</td></tr>'}
         </table></div>
+      </div>
+
+      <div class="card col">
+        <div class="b" style="font-size:15px">Produk Terlaris</div>
+        ${(d.topProducts || []).length
+          ? `<div class="table-wrap"><table>
+              <tr><th>Produk</th><th style="text-align:right">Terjual</th><th style="text-align:right">Omzet</th></tr>
+              ${d.topProducts.map(tp => `<tr><td>${esc(tp.name)}</td><td style="text-align:right"><b>${tp.qty}</b></td><td style="text-align:right;color:var(--pl)"><b>${rp(tp.revenue)}</b></td></tr>`).join('')}
+            </table></div>`
+          : '<div class="mu">Belum ada transaksi produk.</div>'}
       </div>
 
       <div class="grid2">
@@ -2219,6 +2244,97 @@ const actions = {
     await api('/cashflow/' + t.dataset.id, 'DELETE');
     toast('Catatan kas dihapus');
     await loadAll(); render();
+  },
+  async syncnow(t) {
+    const ic = t.querySelector('svg');
+    ic?.classList.add('spinning');
+    try {
+      const cfg = await api('/config');
+      if (cfg.qris) S.qris = cfg.qris;
+      await loadAll();
+      toast('Data tersinkron dengan server');
+      render();
+    } finally { ic?.classList.remove('spinning'); }
+  },
+  copyamount: t => {
+    navigator.clipboard?.writeText(String(t.dataset.v || '')).catch(() => 0);
+    toast(`Nominal ${rp(t.dataset.v)} disalin`);
+  },
+  cancelorder: t => {
+    const id = t.dataset.id;
+    openModal(`<div class="col c" style="gap:10px">
+      <div style="font-size:32px">⚠️</div>
+      <div class="b" style="font-size:16px">Batalkan Pesanan ${esc(id)}?</div>
+      <div class="mu">Stok produk akan otomatis dikembalikan dan Admin mendapat pemberitahuan.</div>
+      <div class="grid2"><button type="button" class="sec" id="co-x">Kembali</button><button type="button" class="red" id="co-ok">Ya, Batalkan</button></div>
+    </div>`);
+    document.getElementById('co-x').onclick = closeModal;
+    document.getElementById('co-ok').onclick = async () => {
+      closeModal();
+      const r = await api(`/orders/${id}/cancel`, 'PUT');
+      const idx = S.orders.findIndex(x => x.id === id);
+      if (idx >= 0) S.orders[idx] = r.order;
+      await loadAll();
+      toast('Pesanan dibatalkan & stok dikembalikan');
+      render();
+    };
+  },
+  qrismodal: () => {
+    let curImg = S.qris?.image || '';
+    const curName = S.qris?.name || 'KWT Sejahtera Cepaka';
+    openModal(`<div class="col" style="gap:8px">
+      <div class="row"><b class="sp" style="font-size:16px">Pengaturan QRIS Toko</b><button type="button" class="ghost xs" id="qr-x">✕</button></div>
+      <div class="mu">Upload gambar QRIS resmi milik KWT Sejahtera (dari BRI/BSI/GoPay/DANA Bisnis/ShopeePay) agar pelanggan bisa langsung scan &amp; bayar.</div>
+      <div class="c" id="qr-prev" style="padding:10px;background:var(--bg2);border:1px solid var(--bd);border-radius:14px">
+        ${curImg
+          ? `<img src="${imgSrc(curImg)}" style="max-width:190px;max-height:210px;border-radius:10px;margin:0 auto" alt="QRIS">`
+          : `<div class="mu" style="padding:18px 0">Belum ada gambar QRIS diunggah</div>`}
+      </div>
+      <div class="row">
+        <button type="button" class="sec sm sp" id="qr-pick">📷 Pilih Foto QRIS</button>
+        ${curImg ? `<button type="button" class="red-soft sm" id="qr-del">Hapus QRIS</button>` : ''}
+      </div>
+      <label>Nama Merchant / Penerima QRIS</label>
+      <input id="qr-nm" value="${esc(curName)}" placeholder="Contoh: KWT Sejahtera Cepaka">
+      <div class="grid2" style="margin-top:4px">
+        <button type="button" class="sec" id="qr-c">Batal</button>
+        <button type="button" id="qr-ok">💾 Simpan QRIS</button>
+      </div>
+    </div>`);
+    document.getElementById('qr-x').onclick = document.getElementById('qr-c').onclick = closeModal;
+    document.getElementById('qr-pick').onclick = async () => {
+      const btn = document.getElementById('qr-pick');
+      const orig = btn.innerHTML;
+      btn.disabled = true; btn.innerHTML = `<span class="btn-spin"></span> Memuat...`;
+      try {
+        const d = await pickFile(false, 900);
+        if (d) {
+          curImg = d;
+          document.getElementById('qr-prev').innerHTML = `<img src="${imgSrc(d)}" style="max-width:190px;max-height:210px;border-radius:10px;margin:0 auto" alt="QRIS">`;
+          toast('Gambar QRIS dipilih — tekan Simpan');
+        }
+      } finally { if (document.contains(btn)) { btn.disabled = false; btn.innerHTML = orig; } }
+    };
+    const delBtn = document.getElementById('qr-del');
+    if (delBtn) delBtn.onclick = () => {
+      curImg = '';
+      document.getElementById('qr-prev').innerHTML = `<div class="mu" style="padding:18px 0">QRIS akan dihapus setelah disimpan</div>`;
+    };
+    document.getElementById('qr-ok').onclick = async () => {
+      const btn = document.getElementById('qr-ok');
+      const orig = btn.innerHTML;
+      btn.disabled = true; btn.innerHTML = `<span class="btn-spin"></span> Menyimpan...`;
+      try {
+        const r = await api('/qris', 'PUT', { image: curImg, name: v('qr-nm') });
+        S.qris = r.qris;
+        closeModal();
+        toast(r.qris.image ? 'QRIS toko berhasil disimpan & aktif!' : 'QRIS toko dihapus');
+        render();
+      } catch (e) {
+        toast(e.message);
+        if (document.contains(btn)) { btn.disabled = false; btn.innerHTML = orig; }
+      }
+    };
   },
   exportcsv: t => {
     if (!S.token) return;
