@@ -35,7 +35,9 @@ const S = {
   detailQty: 1,
   kasCat: '',
   returnOrder: null,
-  loading: true
+  loading: true,
+  cart: (() => { try { return JSON.parse(localStorage.getItem('kwt_cart') || '[]'); } catch { return []; } })(),
+  forgot: { sent: false, email: '', delivery: '', code: '', cooldown: 0 }
 };
 
 // ---------------- HELPERS & SVG ICONS ----------------
@@ -103,8 +105,38 @@ const ICO = {
   logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:16px;height:16px"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H9m4 4v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1"/></svg>',
   send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:18px;height:18px"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>',
   eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>',
-  eyeOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3l18 18M10.6 10.6a3 3 0 1 0 4.2 4.2M9.9 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.5 17.5 0 0 1-3.2 4.2M6.6 6.6C4 8.3 2 12 2 12s3.5 7 10 7a9.8 9.8 0 0 0 4.4-1"/></svg>'
+  eyeOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3l18 18M10.6 10.6a3 3 0 1 0 4.2 4.2M9.9 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.5 17.5 0 0 1-3.2 4.2M6.6 6.6C4 8.3 2 12 2 12s3.5 7 10 7a9.8 9.8 0 0 0 4.4-1"/></svg>',
+  cart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="9" cy="20" r="1.5"/><circle cx="17" cy="20" r="1.5"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h9.2a1 1 0 0 0 1-.8L20 8H6.2"/></svg>'
 };
+
+// ---------------- KERANJANG BELANJA ----------------
+function saveCart() {
+  try { localStorage.setItem('kwt_cart', JSON.stringify(S.cart)); } catch {}
+}
+function cartItems() {
+  const out = [];
+  for (const c of (S.cart || [])) {
+    const p = S.products.find(x => x.id === c.productId);
+    if (!p || p.stock <= 0) continue;
+    const qty = Math.min(p.stock, Math.max(1, +c.qty || 1));
+    out.push({ p, qty });
+  }
+  return out;
+}
+function cartCount() {
+  return cartItems().reduce((a, x) => a + x.qty, 0);
+}
+function addToCart(productId, qty = 1, silent = false) {
+  const p = S.products.find(x => x.id === +productId);
+  if (!p) return toast('Produk tidak ditemukan');
+  if (p.stock <= 0) return toast('Stok produk habis');
+  const cur = S.cart.find(x => x.productId === p.id);
+  const next = Math.min(p.stock, (cur ? cur.qty : 0) + Math.max(1, +qty || 1));
+  if (cur) cur.qty = next;
+  else S.cart.push({ productId: p.id, qty: next });
+  saveCart();
+  if (!silent) { toast(`${p.name} masuk ke keranjang`); render(); }
+}
 
 const defAv = (name = 'U') => {
   const ch = (name || 'U').trim().charAt(0).toUpperCase();
@@ -361,6 +393,7 @@ function connectSSE() {
     const d = JSON.parse(e.data || '{}');
     if (d.action === 'updated' && !isAdmin()) toast(`🔔 Pesanan ${d.orderId}: ${d.status}`);
     if (d.action === 'created' && isAdmin()) toast(`🧾 Pesanan baru masuk: ${d.orderId}`);
+    if (d.action === 'proof' && isAdmin()) toast(`💳 Bukti bayar QRIS masuk: ${d.orderId}`);
     api('/orders').then(r => {
       S.orders = r.orders;
       if (isAdmin()) api('/dashboard').then(ds => S.dash = ds);
@@ -398,7 +431,7 @@ function connectSSE() {
 }
 
 function softRender() {
-  const skip = ['chat', 'achat', 'login', 'signup', 'editprofil', 'rate', 'kas'];
+  const skip = ['chat', 'achat', 'login', 'signup', 'forgot', 'editprofil', 'rate', 'kas', 'cart'];
   if (!isAdmin()) skip.push('order');
   if (skip.includes(S.screen)) return;
   if (document.getElementById('active-modal')) return;
@@ -416,6 +449,7 @@ function doLogout(silent) {
   S.token = null; S.user = null;
   localStorage.removeItem('token');
   S.orders = []; S.chat = null; S.unread = 0; S.threads = []; S.attachOpen = false;
+  S.cart = []; saveCart();
   document.body.classList.remove('admin');
   connectSSE();
   go('home');
@@ -430,7 +464,7 @@ function notifCount() {
 function render() {
   const a = isAdmin();
   const scr = S.screen;
-  const noNav = ['login', 'signup', 'chat', 'achat'].includes(scr);
+  const noNav = ['login', 'signup', 'forgot', 'chat', 'achat'].includes(scr);
   const V = screens[scr] || screens.home;
   const out = V();
 
@@ -449,7 +483,7 @@ function render() {
         ['ekatalog', ICO.bag, 'Ekatalog', 'E-Katalog'],
         ['profil', ICO.user, 'Profil', 'Profil']
       ];
-  const navOn = scr === 'achat' ? 'achats' : (scr === 'detail' ? 'ekatalog' : (scr === 'editprofil' || scr === 'odetail' || scr === 'rate' ? 'profil' : scr));
+  const navOn = scr === 'achat' ? 'achats' : (scr === 'detail' || scr === 'cart' ? 'ekatalog' : (scr === 'editprofil' || scr === 'odetail' || scr === 'rate' ? 'profil' : scr));
 
   const navHtml = `<nav class="nav">
     ${a ? `<div class="sidebar-brand"><img src="${LOGO}" alt=""><div><div class="b" style="font-size:14px">Admin KWT</div><div class="mu" style="font-size:11px">Dusun Cepaka</div></div></div>` : ''}
@@ -465,11 +499,13 @@ function render() {
     `<button class="${navOn === k ? 'on' : ''}" data-go="${k}">${ic}<span>${sh}</span>${k === 'notif' && notifCount() ? `<span class="badge">${notifCount()}</span>` : ''}</button>`
   ).join('')}</div>` : '';
 
+  const cc = !a ? cartCount() : 0;
+  const cartBtn = `<button class="sec icon-btn" data-go="cart" title="Keranjang Belanja" style="position:relative">${ICO.cart}${cc ? `<span class="badge tr">${cc}</span>` : ''}</button>`;
   const rightHeader = a
     ? `<button class="red-soft sm" data-act="logout">${ICO.logout} Keluar</button>`
-    : (S.user
+    : `<div class="row" style="gap:6px;flex:none">${cartBtn}${S.user
         ? `<button class="sec icon-btn" data-go="chat" title="Chat Admin KWT" style="position:relative">${ICO.chat}${S.unread ? `<span class="badge tr">${S.unread}</span>` : ''}</button>`
-        : `<button class="sm" data-go="login">Masuk</button>`);
+        : `<button class="sm" data-go="login">Masuk</button>`}</div>`;
 
   const header = out.noHeader ? '' : `<header class="top">
     ${out.backTo ? `<button class="sec icon-btn" data-go="${out.backTo}">${ICO.back}</button>` : `<img class="brand-logo" src="${LOGO}" alt="Logo KWT">`}
@@ -521,7 +557,7 @@ document.addEventListener('click', async e => {
   if (fn) {
     e.stopPropagation();
     if (t.dataset.busy) return;
-    const spinActs = ['login', 'sendotp', 'verotp', 'signup', 'placeorder', 'saveprofile', 'addkas', 'submitrate', 'pickavatar', 'cam', 'media'];
+    const spinActs = ['login', 'sendotp', 'verifyotp', 'signup', 'sendreset', 'confirmreset', 'submitorder', 'uploadproof', 'saveprofile', 'addkas', 'submitrate', 'pickavatar', 'cam', 'media'];
     const showSpin = t.tagName === 'BUTTON' && spinActs.includes(t.dataset.act);
     const origHtml = showSpin ? t.innerHTML : null;
     t.dataset.busy = '1';
@@ -589,7 +625,7 @@ function prodCard(p) {
       <div>${stars(p.rating.avg, p.rating.count)}</div>
       <div class="p-foot">
         <div><div class="p-price">${rp(p.price)}</div><div class="p-unit">/ ${esc(p.unit)}</div></div>
-        <button class="q-add" data-act="quickorder" data-id="${p.id}" title="Pesan cepat" ${p.stock ? '' : 'disabled'}>+</button>
+        <button class="q-add" data-act="addcart" data-id="${p.id}" title="Tambah ke keranjang" ${p.stock ? '' : 'disabled'}>+</button>
       </div>
     </div>
   </div>`;
@@ -684,6 +720,53 @@ screens.ekatalog = () => {
   };
 };
 
+screens.cart = () => {
+  const items = cartItems();
+  const total = items.reduce((a, x) => a + x.p.price * x.qty, 0);
+  const count = items.reduce((a, x) => a + x.qty, 0);
+  return {
+    title: 'Keranjang Belanja',
+    sub: items.length ? `${count} item dipilih` : 'Belum ada produk dipilih',
+    backTo: 'ekatalog',
+    html: items.length ? `
+      <div class="col">
+        ${items.map(({ p, qty }) => {
+          const vis = catVisual(p.category, p.name);
+          return `<div class="card row" style="align-items:center">
+            <div class="p-thumb ${vis.cls}" style="width:58px;height:58px;border-radius:12px;flex:none">
+              ${p.image ? `<img src="${imgSrc(p.image)}" loading="lazy" decoding="async" onerror="this.style.display='none'" alt="">` : `<span style="font-size:24px">${vis.art}</span>`}
+            </div>
+            <div class="col sp" style="gap:3px">
+              <div class="b" style="font-size:13.5px">${esc(p.name)}</div>
+              <div class="mu">${rp(p.price)} / ${esc(p.unit)} • Stok ${p.stock}</div>
+              <div class="row" style="margin-top:4px">
+                <div class="stepper">
+                  <button type="button" data-act="cartqty" data-id="${p.id}" data-d="-1">−</button>
+                  <span class="val">${qty}</span>
+                  <button type="button" data-act="cartqty" data-id="${p.id}" data-d="1">+</button>
+                </div>
+                <b class="sp" style="text-align:right;color:var(--pl)">${rp(p.price * qty)}</b>
+              </div>
+            </div>
+            <button type="button" class="ghost xs" data-act="cartrm" data-id="${p.id}" title="Hapus">✕</button>
+          </div>`;
+        }).join('')}
+      </div>
+      <div class="card col" style="gap:8px">
+        <div class="row b" style="font-size:16px"><span class="sp">Total Produk (${count})</span><span style="color:var(--pl)">${rp(total)}</span></div>
+        <div class="mu">Ongkos kirim dihitung pada tahap checkout jika memilih pengantaran.</div>
+        <button class="full" data-act="checkoutcart">🛍️ Lanjut Checkout (${count} item)</button>
+        <button class="red-soft sm full" data-act="cartclear">Kosongkan Keranjang</button>
+      </div>
+    ` : `<div class="card c col" style="padding:28px 16px;gap:10px">
+      <div style="font-size:34px">🛒</div>
+      <div class="b" style="font-size:16px">Keranjang Masih Kosong</div>
+      <div class="mu">Tambahkan beberapa produk dari E-Katalog untuk memesan sekaligus dalam 1× ongkir.</div>
+      <button class="full" data-go="ekatalog">Lihat E-Katalog</button>
+    </div>`
+  };
+};
+
 screens.detail = () => {
   const p = S.products.find(x => x.id === S.params.id);
   if (!p) return { title: 'Detail Produk', backTo: 'ekatalog', html: '<div class="card c mu">Produk tidak ditemukan</div>' };
@@ -716,12 +799,13 @@ screens.detail = () => {
             <div class="row"><span class="mu sp">Ketersediaan stok</span><span class="b" style="font-size:12px">${p.stock} ${esc(p.unit)}</span></div>
             <div class="bar-track"><div class="bar-fill ${p.stock <= 5 ? 'red' : ''}" style="width:${stockPct}%"></div></div>
           </div>
-          <div class="row" style="padding-top:6px;border-top:1px solid var(--bd)">
+          <div class="row" style="padding-top:6px;border-top:1px solid var(--bd);flex-wrap:wrap">
             <div class="stepper">
               <button data-act="dq" data-v="-1">−</button>
               <span class="val" id="dq-val">${S.detailQty}</span>
               <button data-act="dq" data-v="1">+</button>
             </div>
+            <button class="sec sm" data-act="addcartdetail" data-id="${p.id}" ${p.stock ? '' : 'disabled'}>+ Keranjang</button>
             <button class="sp" data-act="orderdetail" data-id="${p.id}" ${p.stock ? '' : 'disabled'}>
               Pesan • <span id="dq-tot">${rp(p.price * S.detailQty)}</span>
             </button>
@@ -853,28 +937,36 @@ screens.odetail = () => {
       </div>
 
       <div class="card col" style="gap:6px">
-        <div class="b" style="font-size:15px">${esc(o.product)} ×${o.qty}</div>
+        ${Array.isArray(o.items) && o.items.length > 1
+          ? `<div class="b" style="font-size:14.5px">Rincian Produk (${o.items.length} menu)</div>
+             ${o.items.map(it => `<div class="row" style="font-size:13px"><span class="sp">${esc(it.name)} ×${it.qty}</span><span>${rp(it.price * it.qty)}</span></div>`).join('')}`
+          : `<div class="b" style="font-size:15px">${esc(o.product)} ×${o.qty}</div>`}
         <div class="mu">${o.delivery === 'ambil' ? '🏪 Ambil di Tempat Produksi KWT' : `🛵 Diantar (${o.distanceKm} km)`} • ${o.payment === 'qris' ? '📱 Non-Tunai / QRIS' : '💵 Tunai'}</div>
         <div class="mu">📍 ${esc(o.address)}</div>
         <div style="border-top:1px solid var(--bd);margin:4px 0"></div>
-        <div class="row"><span class="mu sp">Subtotal (${o.qty} × ${rp(o.unitPrice)})</span><span>${rp(o.subtotal)}</span></div>
+        <div class="row"><span class="mu sp">Subtotal (${o.qty} item)</span><span>${rp(o.subtotal)}</span></div>
         <div class="row"><span class="mu sp">Ongkos Kirim</span><span>${rp(o.deliveryFee)}</span></div>
         <div class="row b" style="font-size:16px"><span class="sp">Total Bayar</span><span style="color:var(--pl)">${rp(o.total)}</span></div>
       </div>
 
-      ${o.payment === 'qris' && o.status === 'Menunggu Konfirmasi' ? `<div class="qris-box">
+      ${o.payment === 'qris' && o.status !== 'Dibatalkan' ? `<div class="qris-box">
         <div class="qris-head"><span class="qris-badge">QRIS</span><span style="font-size:12px;font-weight:700">KWT Sejahtera Cepaka</span></div>
-        ${qrisSvg()}
-        <div style="font-size:13px;font-weight:700">${rp(o.total)}</div>
-        <div style="font-size:11.5px;color:#475569">Scan QRIS menggunakan e-wallet/m-banking, lalu kirim bukti pembayaran via Chat Admin.</div>
+        ${o.status === 'Menunggu Konfirmasi' ? `${qrisSvg()}<div style="font-size:13px;font-weight:700">${rp(o.total)}</div>` : ''}
+        ${o.paymentProof
+          ? `<div class="pill" style="margin:2px auto">✓ Bukti pembayaran QRIS terkirim</div>
+             <img class="m" src="${imgSrc(o.paymentProof)}" decoding="async" style="max-height:190px;border-radius:10px;cursor:zoom-in;margin:4px auto" alt="Bukti QRIS">
+             ${o.status !== 'Selesai' ? `<button type="button" class="sec sm" data-act="uploadproof" data-id="${o.id}">🔄 Ganti Foto Bukti</button>` : ''}`
+          : `<div style="font-size:12px;color:#475569">Scan QRIS menggunakan e-wallet/m-banking, lalu upload bukti transfer di bawah ini agar cepat dikonfirmasi Admin.</div>
+             ${o.status !== 'Selesai' ? `<button type="button" class="full sm" data-act="uploadproof" data-id="${o.id}">📷 Upload Bukti Bayar QRIS</button>` : ''}`}
       </div>` : ''}
 
       ${o.rating ? `<div class="card row"><span class="sp">Penilaian Anda</span><span class="stars">${'★'.repeat(o.rating)}</span></div>` : ''}
 
       <div class="col">
+        <button class="sec full" data-act="receipt" data-id="${o.id}">🧾 Lihat / Cetak Struk</button>
         ${isAdmin() ? '' : `<button class="blue full" data-act="chatorder" data-id="${o.id}">💬 Chat dengan Admin KWT</button>`}
         ${!isAdmin() && o.status === 'Selesai' && !o.rating ? `<button class="full" data-go="rate" data-p='{"id":"${o.id}"}'>★ Beri Penilaian Pesanan</button>` : ''}
-        ${!isAdmin() ? `<button class="sec full" data-act="quickorder" data-id="${o.productId}">🔄 Pesan Lagi</button>` : ''}
+        ${!isAdmin() ? `<button class="sec full" data-act="reorder" data-id="${o.id}">🔄 Pesan Lagi</button>` : ''}
       </div>
     `
   };
@@ -899,22 +991,31 @@ screens.rate = () => {
 };
 
 screens.orderForm = () => {
-  const p = S.products.find(x => x.id === (S.params.id || S.products[0]?.id));
-  if (!p) return { title: 'Form Pemesanan', backTo: 'ekatalog', html: '<div class="card c mu">Produk belum tersedia</div>' };
+  const fromCart = !!S.params.fromCart;
+  const cItems = fromCart ? cartItems() : [];
+  if (fromCart && !cItems.length) return screens.cart();
+  const p = !fromCart ? S.products.find(x => x.id === (S.params.id || S.products[0]?.id)) : null;
+  if (!fromCart && !p) return { title: 'Form Pemesanan', backTo: 'ekatalog', html: '<div class="card c mu">Produk belum tersedia</div>' };
   const u = S.user;
   const d = S.params.draft || {};
   const delivery = d.delivery || 'ambil';
-  const qty = Math.min(p.stock || 1, Math.max(1, d.qty || 1));
+  const qty = !fromCart ? Math.min(p.stock || 1, Math.max(1, d.qty || 1)) : 1;
   const payment = d.payment || 'tunai';
   const km = delivery === 'diantar' && u.lat != null ? hav(S.kwt.lat, S.kwt.lng, u.lat, u.lng) : 0;
   const fee = delivery === 'ambil' ? 0 : fee_(km);
-  const total = p.price * qty + fee;
+  const subtotal = fromCart ? cItems.reduce((a, x) => a + x.p.price * x.qty, 0) : p.price * qty;
+  const total = subtotal + fee;
 
   return {
     title: 'Form Pemesanan',
-    backTo: 'ekatalog',
+    backTo: fromCart ? 'cart' : 'ekatalog',
     html: `
-      <div class="card col">
+      ${fromCart ? `<div class="card col" style="gap:6px">
+        <div class="row"><b class="sp">Ringkasan Keranjang (${cItems.reduce((a, x) => a + x.qty, 0)} item)</b><button type="button" class="xs sec" data-go="cart">Ubah</button></div>
+        ${cItems.map(x => `<div class="row" style="font-size:13px"><span class="sp">${esc(x.p.name)} ×${x.qty}</span><b>${rp(x.p.price * x.qty)}</b></div>`).join('')}
+        <label style="margin-top:4px">Nama Pemesan</label>
+        <input value="${esc(u.name)}" disabled>
+      </div>` : `<div class="card col">
         <label style="margin-top:0">Pilih Produk</label>
         <select id="o-prod" data-act="orderchg">${S.products.map(x => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.name)} — ${rp(x.price)} (stok ${x.stock})</option>`).join('')}</select>
         <div class="row" style="margin-top:6px">
@@ -928,7 +1029,7 @@ screens.orderForm = () => {
         </div>
         <label>Nama Pemesan</label>
         <input value="${esc(u.name)}" disabled>
-      </div>
+      </div>`}
 
       <div class="card col">
         <div class="b">Metode Pengambilan</div>
@@ -966,7 +1067,7 @@ screens.orderForm = () => {
       </div>
 
       <div class="card col" style="gap:6px">
-        <div class="row"><span class="mu sp">Subtotal</span><span>${rp(p.price * qty)}</span></div>
+        <div class="row"><span class="mu sp">Subtotal</span><span>${rp(subtotal)}</span></div>
         <div class="row"><span class="mu sp">Ongkos Kirim</span><span>${rp(fee)}</span></div>
         <div class="row b" style="font-size:17px;padding-top:4px;border-top:1px solid var(--bd)"><span class="sp">Total</span><span style="color:var(--pl)">${rp(total)}</span></div>
         <div class="err" id="oerr"></div>
@@ -1026,6 +1127,7 @@ screens.login = () => ({
         <input id="l-pw" type="password" autocomplete="current-password" placeholder="Masukkan password">
         <button type="button" class="pw-eye" data-act="togglepw" data-for="l-pw" title="Tampilkan password">${ICO.eye}</button>
       </div>
+      <div style="text-align:right;margin-top:2px"><a href="#" data-go="forgot" style="font-size:12px;font-weight:600">Lupa password?</a></div>
       <div class="err" id="lerr"></div>
       <button class="full" data-act="login">Masuk</button>
       <div class="divider">atau</div>
@@ -1090,6 +1192,45 @@ screens.signup = () => {
         <div class="err" id="serr"></div>
         <button class="full" data-act="signup">Daftar Akun</button>
         <div class="c mu" style="margin-top:6px">Sudah punya akun? <a href="#" data-go="login"><b>Masuk</b></a> • <a href="#" data-go="home">Beranda</a></div>
+      </div>
+    </div>`
+  };
+};
+
+screens.forgot = () => {
+  const f = S.forgot;
+  return {
+    noHeader: true,
+    fullBody: true,
+    html: `<div class="auth-wrap">
+      <div class="auth-card">
+        <img class="auth-logo" src="${LOGO}" alt="Logo KWT" style="width:74px;height:74px">
+        <h2 class="c" style="font-size:18px;font-weight:800">Reset Kata Sandi</h2>
+        <div class="mu c">Masukkan email akun terdaftar untuk menerima kode OTP</div>
+        <label>Email Terdaftar</label>
+        <div class="row">
+          <input id="f-em" type="email" placeholder="nama@email.com" value="${esc(f.email || '')}">
+          <button type="button" id="btn-sendreset" class="sm blue" data-act="sendreset" ${f.cooldown > 0 ? 'disabled' : ''}>
+            ${f.cooldown > 0 ? f.cooldown + 's' : 'Kirim OTP'}
+          </button>
+        </div>
+        ${f.sent ? `
+          ${f.delivery === 'email'
+            ? `<div class="otp-banner"><div>📩 Kode OTP reset sudah dikirim ke <b>${esc(f.email)}</b>. Periksa kotak masuk/spam.</div></div>`
+            : `<div class="otp-banner"><div>📩 Kode OTP Reset: <b style="font-size:14px;color:var(--bll);letter-spacing:2px">${f.code}</b></div><button type="button" class="xs sec" data-act="fillresetotp">Isi Otomatis</button></div>`}
+          <label>Kode OTP (6 digit)</label>
+          <input id="f-otp" maxlength="6" inputmode="numeric" placeholder="Masukkan 6 digit OTP" style="letter-spacing:4px;font-weight:700;text-align:center">
+          <label>Password Baru</label>
+          <div class="pw-wrap">
+            <input id="f-pw" type="password" placeholder="Min. 6 karakter">
+            <button type="button" class="pw-eye" data-act="togglepw" data-for="f-pw" title="Tampilkan password">${ICO.eye}</button>
+          </div>
+          <label>Ulangi Password Baru</label>
+          <input id="f-pw2" type="password" placeholder="Ulangi password baru">
+          <button class="full" style="margin-top:6px" data-act="confirmreset">Simpan Password Baru</button>
+        ` : ''}
+        <div class="err" id="ferr"></div>
+        <div class="c mu" style="margin-top:6px"><a href="#" data-go="login">← Kembali ke Login</a></div>
       </div>
     </div>`
   };
@@ -1213,14 +1354,25 @@ const adminOrders = () => {
         const nextSt = nextIdx > 0 && nextIdx <= 3 ? STAT[nextIdx] : null;
         return `<div class="card col" style="gap:7px">
           <div class="row"><b class="sp">${o.id} • ${esc(o.customer)}</b><span class="pill ${stCls(o.status)}">${o.status}</span></div>
-          <div class="row"><span class="sp">${esc(o.product)} ×${o.qty}</span><b style="color:var(--pl)">${rp(o.total)}</b></div>
+          ${Array.isArray(o.items) && o.items.length > 1
+            ? `<div class="col" style="gap:2px;padding:6px 8px;background:var(--bg2);border-radius:10px;font-size:12.5px">
+                ${o.items.map(it => `<div class="row"><span class="sp">${esc(it.name)} ×${it.qty}</span><b>${rp(it.price * it.qty)}</b></div>`).join('')}
+                <div class="row" style="border-top:1px solid var(--bd);padding-top:4px;margin-top:2px"><b class="sp">Total (+ongkir)</b><b style="color:var(--pl)">${rp(o.total)}</b></div>
+              </div>`
+            : `<div class="row"><span class="sp">${esc(o.product)} ×${o.qty}</span><b style="color:var(--pl)">${rp(o.total)}</b></div>`}
           <div class="mu">${o.delivery === 'ambil' ? '🏪 Ambil di tempat' : `🛵 Diantar (${o.distanceKm} km): ${esc(o.address)}`} • ${o.payment.toUpperCase()}</div>
+          ${o.payment === 'qris' ? `<div class="row" style="gap:6px;flex-wrap:wrap">
+            ${o.paymentProof
+              ? `<span class="pill">✓ Bukti QRIS terkirim</span><button type="button" class="xs sec" data-act="viewproof" data-id="${o.id}">🖼️ Lihat Bukti QRIS</button>`
+              : `<span class="pill y">⏳ Belum upload bukti QRIS</span>`}
+          </div>` : ''}
           ${o.lat != null ? `<a target="_blank" href="https://maps.google.com/?q=${o.lat},${o.lng}" style="font-size:12.5px">📍 Buka titik lokasi di Google Maps ↗</a>` : ''}
           <div class="row" style="gap:6px;flex-wrap:wrap">
-            <select class="sp" style="min-width:170px;padding:8px 10px" data-act="setstatus" data-id="${o.id}">
+            <select class="sp" style="min-width:160px;padding:8px 10px" data-act="setstatus" data-id="${o.id}">
               ${STAT.map(s => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}
             </select>
             ${nextSt ? `<button class="sm" data-act="nextstatus" data-id="${o.id}" data-st="${nextSt}">→ ${nextSt.split(' ')[0]}</button>` : ''}
+            <button class="sec sm" data-act="receipt" data-id="${o.id}">🧾 Struk</button>
             <button class="blue sm" data-act="chatcust" data-id="${o.customerId}">💬 Chat</button>
           </div>
         </div>`;
@@ -1332,6 +1484,10 @@ screens.rekap = () => {
         </table></div>
       </div>
 
+      <div class="grid2">
+        <button class="sec" data-act="exportcsv" data-kind="cashflow">📊 Export Kas (.csv)</button>
+        <button class="sec" data-act="exportcsv" data-kind="orders">🧾 Export Pesanan (.csv)</button>
+      </div>
       <button class="full" onclick="window.print()">🖨️ Cetak / Simpan Laporan PDF</button>
     `
   };
@@ -1674,6 +1830,48 @@ const actions = {
     if (el) el.textContent = S.detailQty;
     if (tot) tot.textContent = rp(p.price * S.detailQty);
   },
+  addcart: t => {
+    addToCart(+t.dataset.id, 1);
+  },
+  addcartdetail: t => {
+    addToCart(+t.dataset.id, S.detailQty || 1);
+  },
+  cartqty: t => {
+    const id = +t.dataset.id, d = +t.dataset.d;
+    const p = S.products.find(x => x.id === id);
+    const cur = S.cart.find(x => x.productId === id);
+    if (!cur) return;
+    const nq = cur.qty + d;
+    if (nq <= 0) S.cart = S.cart.filter(x => x.productId !== id);
+    else cur.qty = Math.min(p?.stock || 99, nq);
+    saveCart(); render();
+  },
+  cartrm: t => {
+    S.cart = S.cart.filter(x => x.productId !== +t.dataset.id);
+    saveCart(); render();
+  },
+  cartclear: () => {
+    S.cart = []; saveCart(); render();
+  },
+  checkoutcart: () => {
+    if (!cartItems().length) return toast('Keranjang masih kosong');
+    if (!S.user) { toast('Masuk atau buat akun untuk checkout'); return go('login'); }
+    if (isAdmin()) return;
+    go('order', { fromCart: true, draft: { delivery: 'ambil', payment: 'tunai' } });
+  },
+  reorder: t => {
+    if (!S.user) { toast('Masuk atau buat akun untuk memesan'); return go('signup'); }
+    if (isAdmin()) return;
+    const o = S.orders.find(x => x.id === t.dataset.id);
+    if (!o) return;
+    const list = Array.isArray(o.items) && o.items.length ? o.items : [{ productId: o.productId, qty: o.qty }];
+    if (list.length === 1) {
+      return go('order', { id: list[0].productId, draft: { delivery: 'ambil', qty: list[0].qty, payment: 'tunai' } });
+    }
+    list.forEach(it => addToCart(it.productId, it.qty, true));
+    toast('Produk pesanan ditambahkan ke keranjang');
+    go('cart');
+  },
   orderdetail: t => {
     if (!S.user) { toast('Masuk atau buat akun untuk memesan'); return go('signup'); }
     if (isAdmin()) return;
@@ -1696,14 +1894,14 @@ const actions = {
   },
   setdel: t => {
     const d = { ...(S.params.draft || {}), delivery: t.dataset.v };
-    go('order', { id: S.params.id || S.products[0]?.id, draft: d });
+    go('order', { id: S.params.id || S.products[0]?.id, fromCart: !!S.params.fromCart, draft: d });
   },
   setpay: t => {
     const d = { ...(S.params.draft || {}), payment: t.dataset.v };
-    go('order', { id: S.params.id || S.products[0]?.id, draft: d });
+    go('order', { id: S.params.id || S.products[0]?.id, fromCart: !!S.params.fromCart, draft: d });
   },
   editaddr: () => {
-    S.returnOrder = { id: S.params.id || S.products[0]?.id, draft: { ...(S.params.draft || {}), delivery: 'diantar' } };
+    S.returnOrder = { id: S.params.id || S.products[0]?.id, fromCart: !!S.params.fromCart, draft: { ...(S.params.draft || {}), delivery: 'diantar' } };
     go('editprofil');
   },
   async submitorder() {
@@ -1715,13 +1913,79 @@ const actions = {
       document.getElementById('oerr').textContent = 'Isi alamat & titik lokasi GMap di Edit Profil terlebih dahulu';
       return;
     }
-    const r = await api('/orders', 'POST', {
-      productId: +v('o-prod'), qty: +v('o-qty'), delivery, payment,
-      address: u.address, lat: u.lat, lng: u.lng
-    });
+    const fromCart = !!S.params.fromCart;
+    const payload = fromCart
+      ? { items: cartItems().map(x => ({ productId: x.p.id, qty: x.qty })), delivery, payment, address: u.address, lat: u.lat, lng: u.lng }
+      : { productId: +v('o-prod'), qty: +v('o-qty'), delivery, payment, address: u.address, lat: u.lat, lng: u.lng };
+    const r = await api('/orders', 'POST', payload);
+    if (fromCart) { S.cart = []; saveCart(); }
     S.orders.unshift(r.order);
     toast('Pesanan berhasil dibuat!');
     go('odetail', { id: r.order.id });
+  },
+  async uploadproof(t) {
+    const id = t.dataset.id;
+    const d = await pickFile(false, 900);
+    if (!d) return;
+    const r = await api(`/orders/${id}/proof`, 'POST', { proof: d });
+    const idx = S.orders.findIndex(x => x.id === id);
+    if (idx >= 0) S.orders[idx] = r.order;
+    toast('Bukti pembayaran QRIS terkirim ke Admin');
+    render();
+  },
+  viewproof: t => {
+    const o = S.orders.find(x => x.id === t.dataset.id);
+    if (!o?.paymentProof) return toast('Bukti pembayaran belum diupload');
+    document.getElementById('lightbox').innerHTML = `<img src="${imgSrc(o.paymentProof)}" alt="Bukti QRIS">`;
+  },
+  receipt: t => {
+    const o = S.orders.find(x => x.id === t.dataset.id);
+    if (!o) return;
+    const items = Array.isArray(o.items) && o.items.length ? o.items : [{ name: o.product, price: o.unitPrice, qty: o.qty }];
+    const lines = [
+      'KWT SEJAHTERA — DUSUN CEPAKA',
+      `No. Struk : ${o.id}`,
+      `Tanggal   : ${new Date(o.ts).toLocaleString('id-ID')}`,
+      `Pelanggan : ${o.customer} (${o.customerId})`,
+      '--------------------------------',
+      ...items.map(it => `${it.name} x${it.qty} = ${rp(it.price * it.qty)}`),
+      '--------------------------------',
+      `Subtotal  : ${rp(o.subtotal)}`,
+      `Ongkir    : ${rp(o.deliveryFee)}`,
+      `TOTAL     : ${rp(o.total)}`,
+      `Bayar     : ${o.payment === 'qris' ? 'QRIS' : 'Tunai / COD'}`,
+      `Status    : ${o.status}`
+    ].join('\n');
+    openModal(`<div class="col" style="gap:10px">
+      <div class="row"><b class="sp" style="font-size:16px">Struk Pesanan</b><button class="ghost xs" id="rc-x">✕</button></div>
+      <div class="receipt-box">
+        <div class="c b" style="font-size:14px">KWT SEJAHTERA — DUSUN CEPAKA</div>
+        <div class="c mu" style="font-size:11px;margin-bottom:8px">${o.id} • ${new Date(o.ts).toLocaleString('id-ID')}</div>
+        <div style="border-top:1px dashed var(--bd2);padding-top:8px;margin-bottom:6px;font-size:12.5px">
+          <div><b>Pelanggan:</b> ${esc(o.customer)} (${esc(o.customerId)})</div>
+          <div><b>Metode:</b> ${o.delivery === 'ambil' ? 'Ambil di Tempat' : `Diantar (${o.distanceKm} km)`} • ${o.payment.toUpperCase()}</div>
+        </div>
+        <div style="border-top:1px dashed var(--bd2);border-bottom:1px dashed var(--bd2);padding:8px 0;margin:6px 0;display:flex;flex-direction:column;gap:4px;font-size:13px">
+          ${items.map(it => `<div class="row"><span class="sp">${esc(it.name)} ×${it.qty}</span><span>${rp(it.price * it.qty)}</span></div>`).join('')}
+        </div>
+        <div class="col" style="gap:4px;font-size:13px">
+          <div class="row"><span class="mu sp">Subtotal</span><span>${rp(o.subtotal)}</span></div>
+          <div class="row"><span class="mu sp">Ongkos Kirim</span><span>${rp(o.deliveryFee)}</span></div>
+          <div class="row b" style="font-size:15px"><span class="sp">Total Bayar</span><span style="color:var(--pl)">${rp(o.total)}</span></div>
+          <div class="row" style="margin-top:4px"><span class="mu sp">Status</span><span class="pill ${stCls(o.status)}">${o.status}</span></div>
+        </div>
+      </div>
+      <div class="grid2">
+        <button type="button" class="sec" id="rc-cp">📋 Salin Struk</button>
+        <button type="button" id="rc-pr">🖨️ Cetak</button>
+      </div>
+    </div>`);
+    document.getElementById('rc-x').onclick = closeModal;
+    document.getElementById('rc-cp').onclick = () => {
+      navigator.clipboard?.writeText(lines).catch(() => 0);
+      toast('Struk disalin ke clipboard');
+    };
+    document.getElementById('rc-pr').onclick = () => window.print();
   },
   async chatorder(t) {
     const o = S.orders.find(x => x.id === t.dataset.id);
@@ -1802,6 +2066,39 @@ const actions = {
       toast('Akun berhasil dibuat!');
       await afterAuth();
     } catch (e) { er.textContent = e.message; }
+  },
+  async sendreset() {
+    const email = v('f-em').trim();
+    const r = await api('/reset/send', 'POST', { email });
+    Object.assign(S.forgot, { sent: true, email, delivery: r.delivery || 'instant', code: r.code || '', cooldown: 60 });
+    render();
+    toast(r.delivery === 'email' ? 'Kode OTP reset dikirim ke email Anda' : 'Kode OTP reset siap dipakai');
+    clearInterval(S.rCdT);
+    S.rCdT = setInterval(() => {
+      S.forgot.cooldown--;
+      const btn = document.getElementById('btn-sendreset');
+      if (S.forgot.cooldown <= 0) {
+        clearInterval(S.rCdT);
+        if (btn) { btn.disabled = false; btn.textContent = 'Kirim OTP'; }
+      } else if (btn) {
+        btn.disabled = true; btn.textContent = S.forgot.cooldown + 's';
+      }
+    }, 1000);
+  },
+  fillresetotp: () => {
+    const el = document.getElementById('f-otp');
+    if (el && S.forgot.code) { el.value = S.forgot.code; toast('Kode OTP terisi'); }
+  },
+  async confirmreset() {
+    const er = document.getElementById('ferr');
+    try {
+      if (v('f-pw') !== v('f-pw2')) throw new Error('Konfirmasi password baru tidak cocok');
+      await api('/reset/confirm', 'POST', { email: S.forgot.email || v('f-em'), code: v('f-otp'), password: v('f-pw') });
+      S.forgot = { sent: false, email: '', delivery: '', code: '', cooldown: 0 };
+      clearInterval(S.rCdT);
+      toast('Password berhasil diubah! Silakan login');
+      go('login');
+    } catch (e) { if (er) er.textContent = e.message; else toast(e.message); }
   },
   async pickavatar() {
     const d = await pickFile(false, 360);
@@ -1922,6 +2219,23 @@ const actions = {
     await api('/cashflow/' + t.dataset.id, 'DELETE');
     toast('Catatan kas dihapus');
     await loadAll(); render();
+  },
+  exportcsv: t => {
+    if (!S.token) return;
+    const kind = t.dataset.kind === 'orders' ? 'orders' : 'cashflow';
+    const url = `${BASE}/api/export/${kind}.csv?token=${encodeURIComponent(S.token)}`;
+    if (IS_APP && window.KwtNative?.openExternal) {
+      window.KwtNative.openExternal(url);
+      toast('Mengunduh file CSV...');
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `laporan-${kind}-kwt.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast('Mengunduh laporan CSV...');
   },
   async delprod(t) {
     const p = S.products.find(x => x.id === +t.dataset.id);

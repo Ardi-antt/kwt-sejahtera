@@ -138,6 +138,8 @@ const calls = {}; // customerId -> { from:'admin'|'customer', status:'ringing'|'
 
 // ---------------- HELPERS ----------------
 const otps = {}; // email -> { code, exp, tries, last }
+const resetOtps = {}; // email -> { code, exp, tries, last }
+const csvCell = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon' };
 
 function send(res, code, obj) {
@@ -353,6 +355,39 @@ async function api(req, res, url) {
     return send(res, 200, { token: newSession(u), user: pub(u) });
   }
   if (route === 'POST /api/logout') { delete db.sessions[token]; save(); return send(res, 200, { ok: true }); }
+  if (route === 'POST /api/reset/send') {
+    const email = String(body.email || '').trim().toLowerCase();
+    if (!/^\S+@\S+\.\S+$/.test(email)) return send(res, 400, { error: 'Format email tidak valid' });
+    const u = db.users.find(x => x.email && x.email.toLowerCase() === email);
+    if (!u) return send(res, 404, { error: 'Email tidak terdaftar' });
+    const o = resetOtps[email];
+    if (o && Date.now() - o.last < 60000) return send(res, 429, { error: 'Tunggu 60 detik sebelum kirim ulang' });
+    const code = String(crypto.randomInt(100000, 999999));
+    resetOtps[email] = { code, exp: Date.now() + 5 * 60000, tries: 3, last: Date.now() };
+    try {
+      const sent = await sendSmtpEmail(email, 'Reset Kata Sandi — KWT Sejahtera', `Halo ${u.name},\n\nKode OTP untuk mengatur ulang kata sandi akun E-Katalog KWT Sejahtera Anda adalah: ${code}\n\nKode berlaku selama 5 menit. Abaikan email ini jika Anda tidak merasa meminta reset sandi.`);
+      if (sent) return send(res, 200, { ok: true, delivery: 'email' });
+    } catch (e) {
+      console.error('[SMTP RESET]', e.message);
+    }
+    return send(res, 200, { ok: true, delivery: 'instant', code });
+  }
+  if (route === 'POST /api/reset/confirm') {
+    const email = String(body.email || '').trim().toLowerCase();
+    const pw = String(body.password || '');
+    if (pw.length < 6) return send(res, 400, { error: 'Password baru minimal 6 karakter' });
+    const o = resetOtps[email];
+    if (!o || Date.now() > o.exp) return send(res, 400, { error: 'Kode OTP kedaluwarsa, kirim ulang' });
+    if (o.tries <= 0) return send(res, 400, { error: 'Percobaan habis, kirim ulang kode' });
+    if (o.code !== String(body.code || '').trim()) { o.tries--; return send(res, 400, { error: `Kode OTP salah. Sisa percobaan ${o.tries}` }); }
+    const u = db.users.find(x => x.email && x.email.toLowerCase() === email);
+    if (!u) return send(res, 404, { error: 'Akun tidak ditemukan' });
+    u.password = hash(pw);
+    delete resetOtps[email];
+    for (const [tk, uid] of Object.entries(db.sessions)) if (uid === u.id) delete db.sessions[tk];
+    save();
+    return send(res, 200, { ok: true });
+  }
   if (route === 'GET /api/me') { if (!needAuth()) return; return send(res, 200, { user: pub(me) }); }
   if (route === 'PUT /api/me') {
     if (!needAuth()) return;
@@ -409,9 +444,24 @@ async function api(req, res, url) {
   if (route === 'POST /api/orders') {
     if (!needAuth()) return;
     if (me.role === 'admin') return send(res, 403, { error: 'Admin tidak dapat memesan' });
-    const p = db.products.find(x => x.id === +body.productId); const qty = Math.max(1, +body.qty || 1);
-    if (!p) return send(res, 400, { error: 'Produk tidak ada' });
-    if (p.stock < qty) return send(res, 400, { error: 'Stok tidak cukup' });
+    const rawItems = Array.isArray(body.items) && body.items.length
+      ? body.items
+      : [{ productId: body.productId, qty: body.qty }];
+    const merged = new Map();
+    for (const it of rawItems) {
+      const pid = +it.productId;
+      const q = Math.max(1, +it.qty || 1);
+      if (!pid) continue;
+      merged.set(pid, (merged.get(pid) || 0) + q);
+    }
+    if (!merged.size) return send(res, 400, { error: 'Pilih produk terlebih dahulu' });
+    const lineItems = [];
+    for (const [pid, qty] of merged.entries()) {
+      const p = db.products.find(x => x.id === pid);
+      if (!p) return send(res, 400, { error: 'Produk tidak ada' });
+      if (p.stock < qty) return send(res, 400, { error: `Stok ${p.name} tidak cukup (sisa ${p.stock})` });
+      lineItems.push({ p, productId: p.id, name: p.name, price: p.price, qty, unit: p.unit });
+    }
     const delivery = body.delivery === 'diantar' ? 'diantar' : 'ambil';
     let distanceKm = 0;
     if (delivery === 'diantar') {
@@ -419,14 +469,36 @@ async function api(req, res, url) {
       distanceKm = haversine(KWT_COORD.lat, KWT_COORD.lng, +body.lat, +body.lng);
     }
     const fee = deliveryFee(delivery, distanceKm);
+    const subtotal = lineItems.reduce((a, x) => a + x.price * x.qty, 0);
+    const totalQty = lineItems.reduce((a, x) => a + x.qty, 0);
+    const first = lineItems[0];
+    const prodLabel = lineItems.length === 1 ? first.name : `${first.name} (+${lineItems.length - 1} produk lainnya)`;
+    const itemsClean = lineItems.map(({ productId, name, price, qty, unit }) => ({ productId, name, price, qty, unit }));
     const o = {
       id: 'KWT-' + String(db.seq.order++).padStart(3, '0'), ts: Date.now(), updated: Date.now(), customerId: me.id, customer: me.name, phone: me.phone,
-      productId: p.id, product: p.name, unitPrice: p.price, qty, subtotal: p.price * qty, delivery, distanceKm, deliveryFee: fee, total: p.price * qty + fee,
+      productId: first.productId, product: prodLabel, unitPrice: first.price, qty: totalQty, items: itemsClean,
+      subtotal, delivery, distanceKm, deliveryFee: fee, total: subtotal + fee,
       address: delivery === 'ambil' ? 'Ambil di ' + KWT_COORD.label : (body.address || me.address), lat: body.lat ?? null, lng: body.lng ?? null,
-      payment: body.payment === 'qris' ? 'qris' : 'tunai', status: 'Menunggu Konfirmasi', rating: null, review: ''
+      payment: body.payment === 'qris' ? 'qris' : 'tunai', paymentProof: '', proofAt: null,
+      status: 'Menunggu Konfirmasi', rating: null, review: ''
     };
-    p.stock -= qty; db.orders.push(o); save();
+    lineItems.forEach(x => { x.p.stock -= x.qty; });
+    db.orders.push(o); save();
     emit('orders', { orderId: o.id, status: o.status, action: 'created' }, { toUser: me.id, toAdmins: true }); emit('products');
+    return send(res, 200, { order: o });
+  }
+  if ((m = url.pathname.match(/^\/api\/orders\/(KWT-\d+)\/proof$/)) && req.method === 'POST') {
+    if (!needAuth()) return;
+    const o = db.orders.find(x => x.id === m[1] && x.customerId === me.id);
+    if (!o) return send(res, 404, { error: 'Pesanan tidak ditemukan' });
+    if (o.payment !== 'qris') return send(res, 400, { error: 'Pesanan ini tidak memakai QRIS' });
+    const proof = String(body.proof || '');
+    if (!proof.startsWith('data:image/')) return send(res, 400, { error: 'Foto bukti pembayaran tidak valid' });
+    o.paymentProof = proof;
+    o.proofAt = Date.now();
+    o.updated = Date.now();
+    save();
+    emit('orders', { orderId: o.id, status: o.status, action: 'proof' }, { toUser: me.id, toAdmins: true });
     return send(res, 200, { order: o });
   }
   if ((m = url.pathname.match(/^\/api\/orders\/(KWT-\d+)\/status$/)) && req.method === 'PUT') {
@@ -435,8 +507,12 @@ async function api(req, res, url) {
     const ST = ['Menunggu Konfirmasi', 'Diproses', 'Siap Diambil / Diantar', 'Selesai', 'Dibatalkan'];
     if (!o || !ST.includes(body.status)) return send(res, 400, { error: 'Data tidak valid' });
     if (o.status === body.status) return send(res, 200, { order: o });
-    if (body.status === 'Dibatalkan' && o.status !== 'Dibatalkan') { const p = db.products.find(x => x.id === o.productId); if (p) p.stock += o.qty; }
-    else if (o.status === 'Dibatalkan' && body.status !== 'Dibatalkan') { const p = db.products.find(x => x.id === o.productId); if (p) p.stock = Math.max(0, p.stock - o.qty); }
+    const oItems = Array.isArray(o.items) && o.items.length ? o.items : [{ productId: o.productId, qty: o.qty }];
+    if (body.status === 'Dibatalkan' && o.status !== 'Dibatalkan') {
+      oItems.forEach(it => { const p = db.products.find(x => x.id === it.productId); if (p) p.stock += it.qty; });
+    } else if (o.status === 'Dibatalkan' && body.status !== 'Dibatalkan') {
+      oItems.forEach(it => { const p = db.products.find(x => x.id === it.productId); if (p) p.stock = Math.max(0, p.stock - it.qty); });
+    }
     o.status = body.status;
     o.updated = Date.now();
     if (body.status === 'Selesai' && !db.cashflow.some(c => c.orderId === o.id)) {
@@ -453,8 +529,14 @@ async function api(req, res, url) {
     if (o.rating) return send(res, 400, { error: 'Sudah dinilai' });
     const stars = Math.min(5, Math.max(1, +body.stars || 5));
     o.rating = stars; o.review = body.review || '';
-    const p = db.products.find(x => x.id === o.productId);
-    if (p) p.reviews.push({ user: me.name, stars, text: o.review, ts: Date.now() });
+    const oItems = Array.isArray(o.items) && o.items.length ? o.items : [{ productId: o.productId }];
+    const seenPid = new Set();
+    oItems.forEach(it => {
+      if (seenPid.has(it.productId)) return;
+      seenPid.add(it.productId);
+      const p = db.products.find(x => x.id === it.productId);
+      if (p) p.reviews.push({ user: me.name, stars, text: o.review, ts: Date.now() });
+    });
     save(); emit('products'); emit('orders', {}, { toUser: me.id, toAdmins: true });
     return send(res, 200, { order: o });
   }
@@ -562,7 +644,36 @@ async function api(req, res, url) {
     return send(res, 200, { ok: true });
   }
 
-  // ---- REKAP ----
+  // ---- REKAP & EKSPOR CSV ----
+  if (route === 'GET /api/export/cashflow.csv') {
+    if (!needAdmin()) return;
+    const rows = [['Tanggal', 'Jenis', 'Kategori', 'Keterangan', 'Nominal (Rp)']];
+    for (const c of db.cashflow) rows.push([c.date, c.type === 'masuk' ? 'Pendapatan' : 'Pengeluaran', c.category, c.note || '', c.amount]);
+    const masuk = db.cashflow.filter(c => c.type === 'masuk').reduce((a, c) => a + c.amount, 0);
+    const keluar = db.cashflow.filter(c => c.type === 'keluar').reduce((a, c) => a + c.amount, 0);
+    rows.push([], ['TOTAL PENDAPATAN', '', '', '', masuk], ['TOTAL PENGELUARAN', '', '', '', keluar], ['SALDO BERSIH', '', '', '', masuk - keluar]);
+    const csv = '\uFEFF' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
+    const fn = `laporan-kas-kwt-${new Date().toISOString().slice(0, 10)}.csv`;
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${fn}"`, 'Access-Control-Allow-Origin': '*' });
+    return res.end(csv);
+  }
+  if (route === 'GET /api/export/orders.csv') {
+    if (!needAdmin()) return;
+    const rows = [['ID Pesanan', 'Tanggal', 'ID Pelanggan', 'Pelanggan', 'No HP', 'Rincian Produk', 'Jumlah Item', 'Pengiriman', 'Pembayaran', 'Bukti QRIS', 'Subtotal (Rp)', 'Ongkir (Rp)', 'Total (Rp)', 'Status']];
+    for (const o of db.orders) {
+      const det = Array.isArray(o.items) && o.items.length ? o.items.map(it => `${it.name} x${it.qty}`).join('; ') : `${o.product} x${o.qty}`;
+      rows.push([
+        o.id, new Date(o.ts).toISOString().slice(0, 19).replace('T', ' '), o.customerId, o.customer, o.phone || '',
+        det, o.qty, o.delivery === 'diantar' ? `Diantar (${o.distanceKm} km)` : 'Ambil di KWT',
+        o.payment === 'qris' ? 'QRIS' : 'Tunai', o.payment === 'qris' ? (o.paymentProof ? 'Sudah Upload' : 'Belum Upload') : '-',
+        o.subtotal, o.deliveryFee || 0, o.total, o.status
+      ]);
+    }
+    const csv = '\uFEFF' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
+    const fn = `laporan-pesanan-kwt-${new Date().toISOString().slice(0, 10)}.csv`;
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${fn}"`, 'Access-Control-Allow-Origin': '*' });
+    return res.end(csv);
+  }
   if (route === 'GET /api/dashboard') {
     if (!needAdmin()) return;
     const today = new Date().toISOString().slice(0, 10);

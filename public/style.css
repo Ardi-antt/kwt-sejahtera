@@ -351,13 +351,16 @@ body.admin .nav button{font-size:10.5px}
 .t-lbl{font-size:10.5px;line-height:1.25;color:var(--mu);font-weight:600}
 .t-step.done .t-lbl,.t-step.cur .t-lbl{color:var(--tx)}
 
-/* QRIS Card */
+/* QRIS & Receipt Box */
 .qris-box{
   background:#fff;color:#0f172a;border:1.5px solid var(--bd);border-radius:16px;padding:16px;text-align:center;
   display:flex;flex-direction:column;align-items:center;gap:8px;box-shadow:var(--sh);
 }
 .qris-head{display:flex;align-items:center;justify-content:space-between;width:100%;border-bottom:1px solid #e2e8f0;padding-bottom:8px}
 .qris-badge{background:#0f172a;color:#fff;font-weight:800;font-size:11px;padding:3px 8px;border-radius:6px;letter-spacing:1px}
+.receipt-box{
+  background:#ffffff;border:1px solid var(--bd);border-radius:14px;padding:14px;color:var(--tx);
+}
 
 /* Profile & Avatars */
 .av{
