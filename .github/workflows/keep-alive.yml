@@ -1,0 +1,13 @@
+name: Keep KWT Server Alive 24/7
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping KWT Sejahtera Health Endpoint
+        run: curl -fsSL https://kwt-sejahtera.onrender.com/health

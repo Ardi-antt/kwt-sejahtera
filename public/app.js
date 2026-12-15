@@ -1,6 +1,6 @@
 /* E-Katalog KWT Sejahtera — Terintegrasi Web Desktop, Mobile & APK */
 const IS_APP = !!window.Capacitor;
-const DEFAULT_SERVER = 'http://192.168.1.12:3100';
+const DEFAULT_SERVER = 'https://kwt-sejahtera.onrender.com';
 let BASE = localStorage.getItem('server') || (IS_APP ? DEFAULT_SERVER : '');
 const $app = document.getElementById('app');
 
@@ -225,7 +225,7 @@ function renderServerSetup(msg) {
     <h2 class="c">Hubungkan ke Server</h2>
     <div class="mu c">Masukkan alamat server KWT (mis. http://192.168.1.12:3100)</div>
     <label>Alamat Server</label>
-    <input id="srv" value="${esc(BASE || 'http://192.168.1.12:3100')}" inputmode="url">
+    <input id="srv" value="${esc(BASE || DEFAULT_SERVER)}" inputmode="url">
     <div class="err">${esc(msg || '')}</div>
     <button id="srvgo" class="full">Simpan &amp; Sambungkan</button>
   </div></div></div>`;
