@@ -61,7 +61,17 @@ const ICO = {
   chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M4 20h16M7 16v-5m5 5V7m5 9v-8"/></svg>',
   chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M21 11.5a8.5 8.5 0 0 1-12.5 7.5L3 20l1.2-4.8A8.5 8.5 0 1 1 21 11.5z"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="11" cy="11" r="7"/><path stroke-linecap="round" d="m20 20-3.5-3.5"/></svg>',
-  phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M22 16.9v3a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 3.1 5.2 2 2 0 0 1 5.1 3h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.8a2 2 0 0 1-.5 2.1L9 10.9a16 16 0 0 0 4.1 4.1l1.3-1.3a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>',
+  phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M22 16.9v3a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 3.1 5.2 2 2 0 0 1 5.1 3h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.8a2 2 0 0 1-.5 2.1L9 10.9a16 16 0 0 0 4.1 4.1l1.3-1.3a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>',
+  phoneFill: '<svg viewBox="0 0 24 24" fill="currentColor" style="width:20px;height:20px"><path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.01-.24c1.12.37 2.33.57 3.58.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.61 21 3 13.39 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.46.57 3.58a1 1 0 0 1-.25 1.01l-2.2 2.2z"/></svg>',
+  callAccept: '<svg viewBox="0 0 24 24" fill="currentColor" style="width:28px;height:28px"><path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.01-.24c1.12.37 2.33.57 3.58.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.61 21 3 13.39 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.46.57 3.58a1 1 0 0 1-.25 1.01l-2.2 2.2z"/></svg>',
+  callHangup: '<svg viewBox="0 0 24 24" fill="currentColor" style="width:30px;height:30px"><path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08a.996.996 0 0 1 0-1.41C2.96 9.19 7.26 7.5 12 7.5s9.04 1.69 11.71 4.17c.39.39.39 1.02 0 1.41l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28a11.27 11.27 0 0 0-2.67-1.85.996.996 0 0 1-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"/></svg>',
+  mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:22px;height:22px"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>',
+  micOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:22px;height:22px"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M1 1l22 22M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6M17 16.95A7 7 0 0 1 5 12v-2m14 0v2c0 .76-.12 1.5-.35 2.18M12 19v4M8 23h8"/></svg>',
+  speaker: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:22px;height:22px"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5 6 9H2v6h4l5 4V5zm4.54 3.46a5 5 0 0 1 0 7.07m3.54-10.61a10 10 0 0 1 0 14.14"/></svg>',
+  lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:13px;height:13px"><rect x="4" y="11" width="16" height="10" rx="2" stroke-width="2"/><path stroke-width="2" d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:20px;height:20px"><path stroke-linecap="round" stroke-width="2.4" d="M12 5v14M5 12h14"/></svg>',
+  camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:18px;height:18px"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4" stroke-width="2"/></svg>',
+  gallery: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:18px;height:18px"><rect x="3" y="3" width="18" height="18" rx="3" stroke-width="2"/><circle cx="8.5" cy="8.5" r="1.5" fill="currentColor"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m21 15-5-5L5 21"/></svg>',
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:18px;height:18px"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M15 19l-7-7 7-7"/></svg>',
   logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:16px;height:16px"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H9m4 4v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1"/></svg>',
   send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:18px;height:18px"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>',
@@ -1287,23 +1297,23 @@ function chatScreen(admin) {
         <button class="sec icon-btn" data-go="${admin ? 'achats' : 'profil'}">${ICO.back}</button>
         <img class="av" src="${peer.avatar || defAv(peer.name)}" style="width:38px;height:38px" alt="">
         <h1>${esc(peer.name)}<small>${admin ? `ID: ${c.customerId} • Privat` : '<span class="live-dot"></span>Online • Dusun Cepaka'}</small></h1>
-        <button class="sec icon-btn" data-act="startcall" title="Telepon Privat" style="color:var(--pl)">${ICO.phone}</button>
+        <button class="call-hdr-btn icon-btn" data-act="startcall" title="Telepon Privat">${ICO.phoneFill}</button>
       </header>
       <div class="chat" id="chatbox"></div>
       <div class="typing" id="typing"></div>
       ${S.chatRef ? `<div class="compose sub">
-        <span class="pcard sp" style="margin:0">🛒 Konfirmasi barang: <b>${esc(S.chatRef.product)}</b> ×${S.chatRef.qty} (${S.chatRef.orderId})</span>
+        <span class="pcard sp" style="margin:0">Konfirmasi barang: <b>${esc(S.chatRef.product)}</b> ×${S.chatRef.qty} (${S.chatRef.orderId})</span>
         <button class="sec xs" data-act="rmref">✕</button>
       </div>` : (!admin && myOrders.length ? `<div class="compose sub">
         <select id="refsel" style="padding:7px 11px;font-size:12.5px">
-          <option value="">🛒 Lampirkan konfirmasi barang yang dibeli...</option>
+          <option value="">Lampirkan konfirmasi barang yang dibeli...</option>
           ${myOrders.map(o => `<option value="${o.id}">${o.id} — ${esc(o.product)} ×${o.qty}</option>`).join('')}
         </select>
       </div>` : '')}
       <div class="compose">
-        <button type="button" class="plus" data-act="attach" title="Kamera / Media">+</button>
+        <button type="button" class="plus" data-act="attach" title="Kamera / Media">${ICO.plus}</button>
         <input id="chat-input" placeholder="Tulis pesan..." autocomplete="off">
-        <button type="button" class="blue icon-btn" data-act="sendchat" title="Kirim">${ICO.send}</button>
+        <button type="button" class="blue send-btn" data-act="sendchat" title="Kirim">${ICO.send}</button>
       </div>
     `,
     after() {
@@ -1337,18 +1347,20 @@ function renderChatBody() {
     if (d !== last) { h += `<div class="day">${d}</div>`; last = d; }
     if (m.type === 'call') {
       const dur = `${Math.floor(m.call.duration / 60)}:${String(m.call.duration % 60).padStart(2, '0')}`;
-      const txt = m.call.result === 'answered' ? `📞 Panggilan diangkat • ${dur}` : m.call.result === 'rejected' ? '📵 Panggilan ditolak' : '📵 Panggilan tidak diangkat';
-      h += `<div class="call-log">${txt} • ${hm(m.ts)}</div>`;
+      const ok = m.call.result === 'answered';
+      const ic = `<span style="display:inline-flex;color:${ok ? 'var(--pd)' : 'var(--red)'}">${ok ? ICO.phoneFill : ICO.callHangup}</span>`;
+      const txt = ok ? `Panggilan diangkat • ${dur}` : m.call.result === 'rejected' ? 'Panggilan ditolak' : 'Panggilan tidak diangkat';
+      h += `<div class="call-log">${ic}<span>${txt} • ${hm(m.ts)}</span></div>`;
       continue;
     }
     const mine = m.from === me;
     const read = mine && (me === 'admin' ? m.readByCustomer : m.readByAdmin);
-    h += `<div class="bub ${mine ? 'me' : 'you'}">
-      ${m.productRef ? `<div class="pcard">🛒 <b>Konfirmasi Barang</b><br>${esc(m.productRef.product)} ×${m.productRef.qty} • ${esc(m.productRef.orderId)}</div>` : ''}
-      ${m.media ? `<img class="m" src="${m.media}" alt="Lampiran">` : ''}
-      ${esc(m.text)}
-      <div class="meta"><span>${hm(m.ts)}</span>${mine ? `<span class="tick ${read ? 'rd' : ''}">✓✓</span>` : ''}</div>
-    </div>`;
+    const parts = [];
+    if (m.productRef) parts.push(`<div class="pcard"><b>Konfirmasi Barang</b><br>${esc(m.productRef.product)} ×${m.productRef.qty} • ${esc(m.productRef.orderId)}</div>`);
+    if (m.media) parts.push(`<img class="m" src="${m.media}" alt="Lampiran">`);
+    if (m.text) parts.push(`<div class="btxt">${esc(m.text)}</div>`);
+    parts.push(`<div class="meta"><span>${hm(m.ts)}</span>${mine ? `<span class="tick ${read ? 'rd' : ''}">✓✓</span>` : ''}</div>`);
+    h += `<div class="bub ${mine ? 'me' : 'you'}">${parts.join('')}</div>`;
   }
   box.innerHTML = h || '<div class="day">Mulai percakapan privat dengan KWT Sejahtera</div>';
   box.scrollTop = box.scrollHeight;
@@ -1442,20 +1454,20 @@ function drawCall() {
   const incoming = c.role === 'callee' && c.state === 'ringing';
   L.innerHTML = `
     <div class="c">
-      <div class="pill" style="margin-bottom:10px">🔒 Jalur Privat • ${esc(c.cid)}</div>
+      <div class="call-badge">${ICO.lock}<span>Jalur Privat • ${esc(c.cid)}</span></div>
       <div class="callav"><i></i><i></i><i></i><img src="${peer.avatar || defAv(peer.name)}" alt=""></div>
       <div class="b" style="font-size:22px">${esc(peer.name || 'Pelanggan')}</div>
       <div style="opacity:.85;margin-top:6px;font-size:15px" id="ctime">${c.state === 'active' ? fmtT(callSecs) : incoming ? 'Panggilan suara masuk...' : 'Memanggil...'}</div>
     </div>
     ${c.state === 'active' ? `<div class="cbtns">
-      <div class="cbtn-col"><button class="cb plain" data-act="mute">🎙️</button><span>Bisukan</span></div>
-      <div class="cbtn-col"><button class="cb plain" data-act="speaker">🔊</button><span>Speaker</span></div>
+      <div class="cbtn-col"><button class="cb plain" data-act="mute" title="Bisukan">${ICO.mic}</button><span>Bisukan</span></div>
+      <div class="cbtn-col"><button class="cb plain" data-act="speaker" title="Speaker">${ICO.speaker}</button><span>Speaker</span></div>
     </div>` : '<div></div>'}
     <div class="cbtns">
       ${incoming
-        ? `<div class="cbtn-col"><button class="cb rej" data-act="callreject">📵</button><span>Tolak</span></div>
-           <div class="cbtn-col"><button class="cb acc" data-act="callanswer">📞</button><span>Angkat</span></div>`
-        : `<div class="cbtn-col"><button class="cb rej" data-act="callend">📵</button><span>Akhiri</span></div>`}
+        ? `<div class="cbtn-col"><button class="cb rej" data-act="callreject" title="Tolak">${ICO.callHangup}</button><span>Tolak</span></div>
+           <div class="cbtn-col"><button class="cb acc" data-act="callanswer" title="Angkat">${ICO.callAccept}</button><span>Angkat</span></div>`
+        : `<div class="cbtn-col"><button class="cb rej" data-act="callend" title="Akhiri">${ICO.callHangup}</button><span>Akhiri</span></div>`}
     </div>
   `;
 }
@@ -1729,8 +1741,8 @@ const actions = {
     if (S.attachOpen) {
       document.querySelector('.compose:last-child').insertAdjacentHTML('beforeend',
         `<div class="attach">
-          <button type="button" data-act="cam">📷 Ambil Foto Kamera</button>
-          <button type="button" data-act="media">🖼️ Upload Media / Galeri</button>
+          <button type="button" data-act="cam"><span class="at-ic g">${ICO.camera}</span><span><b>Kamera</b><small class="mu" style="display:block">Ambil foto langsung</small></span></button>
+          <button type="button" data-act="media"><span class="at-ic b">${ICO.gallery}</span><span><b>Upload Media</b><small class="mu" style="display:block">Pilih dari galeri</small></span></button>
         </div>`
       );
     }
@@ -1748,7 +1760,11 @@ const actions = {
   async callanswer() { S.call.state = 'active'; await api('/call/answer', 'POST', { customerId: S.call.cid }); startTimer(); drawCall(); },
   async callreject() { await api('/call/end', 'POST', { customerId: S.call.cid, reject: true }); },
   async callend() { await api('/call/end', 'POST', { customerId: S.call.cid }); },
-  mute: t => { localStream?.getAudioTracks().forEach(a => a.enabled = !a.enabled); t.classList.toggle('on'); },
+  mute: t => {
+    const muted = t.classList.toggle('on');
+    localStream?.getAudioTracks().forEach(a => a.enabled = !muted);
+    t.innerHTML = muted ? ICO.micOff : ICO.mic;
+  },
   speaker: t => t.classList.toggle('on'),
 
   // Admin actions
