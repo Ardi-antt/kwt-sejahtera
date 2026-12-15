@@ -3,5 +3,12 @@
   "appName": "KWT Sejahtera",
   "webDir": "public",
   "server": { "androidScheme": "http", "cleartext": false },
-  "android": { "allowMixedContent": false }
+  "android": { "allowMixedContent": false },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "css",
+      "style": "LIGHT",
+      "initialViewportFitValueHint": "cover"
+    }
+  }
 }

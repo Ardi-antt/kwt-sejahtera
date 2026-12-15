@@ -46,8 +46,34 @@ const day = ts => {
   return d.toDateString() === t.toDateString() ? 'Hari ini' : d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
 };
 const isAdmin = () => S.user?.role === 'admin';
-const img = p => (p.startsWith('/') && BASE ? BASE + p : p);
+const img = p => p; // Aset /img/* dibundel lokal di APK & same-origin di Web agar langsung tampil 0ms
 const LOGO = img('/img/logo-kwt.png');
+
+// Cache Blob URL di memori agar foto base64 tidak didekode ulang setiap render() di Android WebView
+const _blobCache = new Map();
+function imgSrc(src) {
+  if (!src) return '';
+  if (src.startsWith('data:image/') && src.includes(';base64,')) {
+    const cached = _blobCache.get(src);
+    if (cached) return cached;
+    try {
+      const [meta, b64] = src.split(',');
+      const mime = meta.slice(5, meta.indexOf(';')) || 'image/jpeg';
+      const bin = atob(b64);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([arr], { type: mime }));
+      if (_blobCache.size > 120) {
+        const firstKey = _blobCache.keys().next().value;
+        URL.revokeObjectURL(_blobCache.get(firstKey));
+        _blobCache.delete(firstKey);
+      }
+      _blobCache.set(src, url);
+      return url;
+    } catch { return src; }
+  }
+  return src;
+}
 
 const ICO = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"/></svg>',
@@ -83,7 +109,11 @@ const defAv = (name = 'U') => {
   const ch = (name || 'U').trim().charAt(0).toUpperCase();
   return 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#10b981"/><stop offset="100%" stop-color="#047857"/></linearGradient></defs><rect width="80" height="80" fill="url(#g)"/><text x="40" y="50" text-anchor="middle" fill="#fff" font-family="sans-serif" font-size="32" font-weight="700">${ch}</text></svg>`);
 };
-const avatar = (u, cls = '') => `<img class="av ${cls}" src="${u?.avatar || defAv(u?.name)}" alt="">`;
+const avatar = (u, cls = '') => {
+  const fb = defAv(u?.name);
+  const src = u?.avatar ? imgSrc(u.avatar) : fb;
+  return `<img class="av ${cls}" src="${src}" referrerpolicy="no-referrer" decoding="async" onerror="this.onerror=null;this.src='${fb}'" alt="">`;
+};
 
 const greeting = () => {
   const h = new Date().getHours();
@@ -154,34 +184,54 @@ function go(screen, params = {}) {
   S.screen = screen;
   S.params = params;
   S.attachOpen = false;
+  document.body.classList.remove('kb-open');
   if (screen === 'detail') S.detailQty = 1;
   render();
 }
 
-function resizeImage(file, max = 800) {
+async function resizeImage(file, max = 720, quality = 0.78) {
+  const drawToDataUrl = (source, w, h) => {
+    const k = Math.min(1, max / Math.max(w, h));
+    const cw = Math.max(1, Math.round(w * k));
+    const ch = Math.max(1, Math.round(h * k));
+    const c = document.createElement('canvas');
+    c.width = cw; c.height = ch;
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.drawImage(source, 0, 0, cw, ch);
+    return c.toDataURL('image/jpeg', quality);
+  };
+  // createImageBitmap otomatis memperbaiki orientasi EXIF kamera HP Android
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bm = await createImageBitmap(file);
+      const out = drawToDataUrl(bm, bm.width, bm.height);
+      bm.close && bm.close();
+      return out;
+    } catch {}
+  }
   return new Promise(res => {
     const fr = new FileReader();
     fr.onload = () => {
       const im = new Image();
-      im.onload = () => {
-        const k = Math.min(1, max / Math.max(im.width, im.height));
-        const c = document.createElement('canvas');
-        c.width = im.width * k; c.height = im.height * k;
-        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-        res(c.toDataURL('image/jpeg', .82));
-      };
+      im.onload = () => res(drawToDataUrl(im, im.width, im.height));
+      im.onerror = () => res(null);
       im.src = fr.result;
     };
+    fr.onerror = () => res(null);
     fr.readAsDataURL(file);
   });
 }
 
-function pickFile(capture) {
+function pickFile(capture, max = 720) {
   return new Promise(res => {
     const i = document.createElement('input');
     i.type = 'file'; i.accept = 'image/*';
     if (capture) i.capture = 'environment';
-    i.onchange = () => i.files[0] ? resizeImage(i.files[0]).then(res) : res(null);
+    i.onchange = () => i.files[0] ? resizeImage(i.files[0], max).then(res) : res(null);
     i.click();
   });
 }
@@ -491,7 +541,7 @@ function prodCard(p) {
   const low = p.stock <= 5;
   return `<div class="p-card" data-go="detail" data-p='{"id":${p.id}}'>
     <div class="p-thumb ${v.cls}">
-      ${p.image ? `<img src="${p.image}" alt="${esc(p.name)}">` : `<span class="p-art">${v.art}</span>`}
+      ${p.image ? `<img src="${imgSrc(p.image)}" loading="lazy" decoding="async" onerror="this.style.display='none'" alt="${esc(p.name)}">` : `<span class="p-art">${v.art}</span>`}
       <span class="p-cat-tag">${esc(p.category)}</span>
       <span class="p-stock-tag ${low ? 'low' : ''}">${p.stock > 0 ? `Stok ${p.stock}` : 'Habis'}</span>
     </div>
@@ -607,7 +657,7 @@ screens.detail = () => {
     html: `
       <div class="card col" style="padding:0;overflow:hidden">
         <div class="p-thumb ${vis.cls}" style="height:180px">
-          ${p.image ? `<img src="${p.image}" class="m" style="max-height:180px;border-radius:0;margin:0" alt="${esc(p.name)}">` : `<span class="p-art" style="font-size:66px">${vis.art}</span>`}
+          ${p.image ? `<img src="${imgSrc(p.image)}" class="m" decoding="async" style="max-height:180px;border-radius:0;margin:0" onerror="this.style.display='none'" alt="${esc(p.name)}">` : `<span class="p-art" style="font-size:66px">${vis.art}</span>`}
           <span class="p-cat-tag">${esc(p.category)}</span>
           <span class="p-stock-tag ${p.stock <= 5 ? 'low' : ''}">Stok ${p.stock} ${esc(p.unit)}</span>
         </div>
@@ -895,7 +945,7 @@ screens.editprofil = () => {
     backTo: 'profil',
     html: `<div class="card col">
       <div class="c" style="margin-bottom:4px">
-        <img class="av lg" id="ep-av" src="${u.avatar || defAv(u.name)}" alt=""><br>
+        <img class="av lg" id="ep-av" src="${u.avatar ? imgSrc(u.avatar) : defAv(u.name)}" referrerpolicy="no-referrer" decoding="async" onerror="this.onerror=null;this.src='${defAv(u.name)}'" alt=""><br>
         <button type="button" class="sec sm" data-act="pickavatar" style="margin-top:8px">📷 Ganti Foto Profil</button>
       </div>
       <label>Username</label><input id="ep-un" value="${esc(u.username)}">
@@ -1070,7 +1120,7 @@ function renderAdminProdCards() {
     const vis = catVisual(p.category, p.name);
     return `<div class="card row" style="align-items:flex-start">
       <div class="p-thumb ${vis.cls}" style="width:68px;height:68px;border-radius:12px;flex:none">
-        ${p.image ? `<img src="${p.image}" alt="">` : `<span style="font-size:28px">${vis.art}</span>`}
+        ${p.image ? `<img src="${imgSrc(p.image)}" loading="lazy" decoding="async" onerror="this.style.display='none'" alt="">` : `<span style="font-size:28px">${vis.art}</span>`}
       </div>
       <div class="col sp" style="gap:4px">
         <div class="row"><b class="sp">${esc(p.name)}</b><span class="pill ${p.stock <= 5 ? 'r' : ''}">Stok ${p.stock}</span></div>
@@ -1295,7 +1345,7 @@ function chatScreen(admin) {
     html: `
       <header class="top">
         <button class="sec icon-btn" data-go="${admin ? 'achats' : 'profil'}">${ICO.back}</button>
-        <img class="av" src="${peer.avatar || defAv(peer.name)}" style="width:38px;height:38px" alt="">
+        <img class="av" src="${peer.avatar ? imgSrc(peer.avatar) : defAv(peer.name)}" referrerpolicy="no-referrer" decoding="async" onerror="this.onerror=null;this.src='${defAv(peer.name)}'" style="width:38px;height:38px" alt="">
         <h1>${esc(peer.name)}<small>${admin ? `ID: ${c.customerId} • Privat` : '<span class="live-dot"></span>Online • Dusun Cepaka'}</small></h1>
         <button class="call-hdr-btn icon-btn" data-act="startcall" title="Telepon Privat">${ICO.phoneFill}</button>
       </header>
@@ -1357,7 +1407,7 @@ function renderChatBody() {
     const read = mine && (me === 'admin' ? m.readByCustomer : m.readByAdmin);
     const parts = [];
     if (m.productRef) parts.push(`<div class="pcard"><b>Konfirmasi Barang</b><br>${esc(m.productRef.product)} ×${m.productRef.qty} • ${esc(m.productRef.orderId)}</div>`);
-    if (m.media) parts.push(`<img class="m" src="${m.media}" alt="Lampiran">`);
+    if (m.media) parts.push(`<img class="m" src="${imgSrc(m.media)}" loading="lazy" decoding="async" alt="Lampiran">`);
     if (m.text) parts.push(`<div class="btxt">${esc(m.text)}</div>`);
     parts.push(`<div class="meta"><span>${hm(m.ts)}</span>${mine ? `<span class="tick ${read ? 'rd' : ''}">✓✓</span>` : ''}</div>`);
     h += `<div class="bub ${mine ? 'me' : 'you'}">${parts.join('')}</div>`;
@@ -1479,7 +1529,7 @@ function drawCall() {
   L.innerHTML = `
     <div class="c">
       <div class="call-badge">${ICO.lock}<span>Jalur Privat • ${esc(c.cid)}</span></div>
-      <div class="callav"><i></i><i></i><i></i><img src="${peer.avatar || defAv(peer.name)}" alt=""></div>
+      <div class="callav"><i></i><i></i><i></i><img src="${peer.avatar ? imgSrc(peer.avatar) : defAv(peer.name)}" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='${defAv(peer.name)}'" alt=""></div>
       <div class="b" style="font-size:22px">${esc(peer.name || 'Pelanggan')}</div>
       <div style="opacity:.85;margin-top:6px;font-size:15px" id="ctime">${c.state === 'active' ? fmtT(callSecs) : incoming ? 'Panggilan suara masuk...' : 'Memanggil...'}</div>
     </div>
@@ -1715,8 +1765,8 @@ const actions = {
     } catch (e) { er.textContent = e.message; }
   },
   async pickavatar() {
-    const d = await pickFile();
-    if (d) { S.user.avatar = d; document.getElementById('ep-av').src = d; toast('Foto dipilih — tekan Simpan'); }
+    const d = await pickFile(false, 360);
+    if (d) { S.user.avatar = d; document.getElementById('ep-av').src = imgSrc(d); toast('Foto dipilih — tekan Simpan'); }
   },
   presetloc: t => {
     const l = PRESET_LOCS[+t.dataset.i];
@@ -1773,8 +1823,8 @@ const actions = {
       );
     }
   },
-  async cam() { S.attachOpen = false; const d = await pickFile(true); if (d) await sendMsg({ media: d }); },
-  async media() { S.attachOpen = false; const d = await pickFile(false); if (d) await sendMsg({ media: d }); },
+  async cam() { S.attachOpen = false; const d = await pickFile(true, 900); if (d) await sendMsg({ media: d }); },
+  async media() { S.attachOpen = false; const d = await pickFile(false, 900); if (d) await sendMsg({ media: d }); },
   sendchat: () => sendMsg(),
   rmref: () => { S.chatRef = null; chatScreenRefresh(); },
   async startcall() {
@@ -1857,7 +1907,7 @@ const actions = {
       <div class="col" style="gap:6px">
         <div class="row"><b class="sp" style="font-size:16px">${p.id ? 'Edit Produk' : 'Tambah Produk Baru'}</b><button class="ghost xs" id="p-x">✕</button></div>
         <div class="row">
-          <div class="p-thumb" id="p-prev" style="width:64px;height:64px;border-radius:12px;flex:none">${p.image ? `<img src="${p.image}">` : '<span style="font-size:26px">🌿</span>'}</div>
+          <div class="p-thumb" id="p-prev" style="width:64px;height:64px;border-radius:12px;flex:none">${p.image ? `<img src="${imgSrc(p.image)}" decoding="async">` : '<span style="font-size:26px">🌿</span>'}</div>
           <button type="button" class="sec sm" id="p-img">📷 Pilih Foto Produk</button>
         </div>
         <label>Nama Produk</label><input id="p-nm" value="${esc(p.name)}" placeholder="Contoh: Lele Marinasi">
@@ -1876,8 +1926,8 @@ const actions = {
     `);
     document.getElementById('p-x').onclick = document.getElementById('p-c').onclick = closeModal;
     document.getElementById('p-img').onclick = async () => {
-      const d = await pickFile();
-      if (d) { S.editImg = d; document.getElementById('p-prev').innerHTML = `<img src="${d}">`; toast('Foto produk dipilih'); }
+      const d = await pickFile(false, 720);
+      if (d) { S.editImg = d; document.getElementById('p-prev').innerHTML = `<img src="${imgSrc(d)}" decoding="async">`; toast('Foto produk dipilih'); }
     };
     document.getElementById('p-ok').onclick = async () => {
       try {
@@ -1889,5 +1939,48 @@ const actions = {
     };
   }
 };
+
+// Cegah bottom nav / sidebar naik ke atas keyboard saat mengetik form di layar mobile
+(function setupKeyboardGuard() {
+  const isEditable = el => el && (
+    el.tagName === 'TEXTAREA' ||
+    el.tagName === 'SELECT' ||
+    (el.tagName === 'INPUT' && !['checkbox', 'radio', 'file', 'button', 'submit', 'reset', 'range', 'color'].includes((el.type || '').toLowerCase()))
+  );
+  let blurTimer = null;
+  let maxVh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+
+  const setKb = open => {
+    if (window.innerWidth >= 900) { document.body.classList.remove('kb-open'); return; }
+    document.body.classList.toggle('kb-open', !!open);
+  };
+
+  document.addEventListener('focusin', e => {
+    if (!isEditable(e.target)) return;
+    clearTimeout(blurTimer);
+    setKb(true);
+    setTimeout(() => {
+      try { e.target.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch {}
+    }, 260);
+  });
+
+  document.addEventListener('focusout', () => {
+    clearTimeout(blurTimer);
+    blurTimer = setTimeout(() => {
+      const vpShrunk = window.visualViewport && (maxVh - window.visualViewport.height > 130);
+      if (!isEditable(document.activeElement) && !vpShrunk) setKb(false);
+    }, 120);
+  });
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', () => {
+      const h = window.visualViewport.height;
+      if (h > maxVh) maxVh = h;
+      const shrunk = (maxVh - h) > 130;
+      if (shrunk) setKb(true);
+      else if (!isEditable(document.activeElement)) setKb(false);
+    });
+  }
+})();
 
 boot();

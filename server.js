@@ -5,6 +5,7 @@ const tls = require('tls');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 
 const PORT = process.env.PORT || 3000;
 const DB_FILE = process.env.DB_FILE || path.join(__dirname, 'data', 'db.json');
@@ -140,8 +141,18 @@ const otps = {}; // email -> { code, exp, tries, last }
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon' };
 
 function send(res, code, obj) {
-  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
-  res.end(JSON.stringify(obj));
+  const raw = Buffer.from(JSON.stringify(obj));
+  const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' };
+  const ae = res._req && res._req.headers ? String(res._req.headers['accept-encoding'] || '') : '';
+  if (raw.length > 1024 && ae.includes('gzip')) {
+    const gz = zlib.gzipSync(raw);
+    headers['Content-Encoding'] = 'gzip';
+    headers['Vary'] = 'Accept-Encoding';
+    res.writeHead(code, headers);
+    return res.end(gz);
+  }
+  res.writeHead(code, headers);
+  res.end(raw);
 }
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -573,6 +584,7 @@ function finishCall(cid, result) {
 
 // ---------------- SERVER ----------------
 const server = http.createServer(async (req, res) => {
+  res._req = req;
   const url = new URL(req.url, 'http://x');
   if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE' }); return res.end(); }
   if (url.pathname === '/health') {
@@ -584,7 +596,12 @@ const server = http.createServer(async (req, res) => {
   }
   let file = path.join(PUBLIC, decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname));
   if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(PUBLIC, 'index.html');
-  res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+  const ext = path.extname(file);
+  const isImg = ['.png', '.jpg', '.jpeg', '.webp', '.svg', '.ico'].includes(ext);
+  res.writeHead(200, {
+    'Content-Type': MIME[ext] || 'application/octet-stream',
+    'Cache-Control': isImg ? 'public, max-age=604800' : 'no-cache'
+  });
   fs.createReadStream(file).pipe(res);
 });
 
