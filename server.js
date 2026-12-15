@@ -64,7 +64,7 @@ function verify(pw, stored) {
 let db;
 function seed() {
   return {
-    seq: { user: 1, order: 1, msg: 1, cash: 1, prod: 9 },
+    seq: { user: 1, order: 1, msg: 1, cash: 1, prod: 1 },
     users: [{
       id: 'ADM-001',
       role: 'admin',
@@ -78,16 +78,7 @@ function seed() {
       lng: KWT_COORD.lng,
       avatar: ''
     }],
-    products: [
-      { id: 1, name: 'Lele Marinasi', category: 'Ikan Marinasi', price: 0, stock: 10, unit: 'pack', desc: 'Ikan lele segar pilihan berbumbu marinasi khas KWT Sejahtera, praktis siap goreng.', image: '', reviews: [] },
-      { id: 2, name: 'Pempek Lele', category: 'Olahan Ikan', price: 0, stock: 10, unit: 'pack', desc: 'Pempek lele gurih dan kenyal olahan higienis KWT Sejahtera Dusun Cepaka.', image: '', reviews: [] },
-      { id: 3, name: 'Nila Asap', category: 'Ikan Asap', price: 0, stock: 10, unit: 'pack', desc: 'Ikan nila asap dengan aroma pengasapan alami, lezat untuk berbagai masakan rumahan.', image: '', reviews: [] },
-      { id: 4, name: 'Lele Asap', category: 'Ikan Asap', price: 0, stock: 10, unit: 'pack', desc: 'Ikan lele asap gurih khas KWT Sejahtera, awet dan siap diolah menjadi lauk favorit.', image: '', reviews: [] },
-      { id: 5, name: 'Nila Marinasi', category: 'Ikan Marinasi', price: 0, stock: 10, unit: 'pack', desc: 'Ikan nila segar berbumbu marinasi meresap sempurna, praktis langsung masak.', image: '', reviews: [] },
-      { id: 6, name: 'Ayam Marinasi', category: 'Olahan Ayam', price: 0, stock: 10, unit: 'pack', desc: 'Potongan ayam segar berbumbu marinasi gurih, praktis untuk hidangan keluarga.', image: '', reviews: [] },
-      { id: 7, name: 'Gabus Panggang', category: 'Ikan Asap', price: 0, stock: 10, unit: 'pack', desc: 'Ikan gabus panggang pilihan dengan cita rasa gurih khas Dusun Cepaka.', image: '', reviews: [] },
-      { id: 8, name: 'Ayam Ungkep', category: 'Olahan Ayam', price: 0, stock: 10, unit: 'pack', desc: 'Ayam ungkep bumbu kuning rempah asli yang empuk dan meresap hingga ke tulang.', image: '', reviews: [] }
-    ],
+    products: [],
     orders: [], messages: [], cashflow: [], sessions: {}
   };
 }
