@@ -1,0 +1,9 @@
+{
+  "name": "E-Katalog KWT Sejahtera",
+  "short_name": "KWT Sejahtera",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#059669",
+  "icons": [{ "src": "/img/logo-kwt.png", "sizes": "512x512", "type": "image/png" }]
+}

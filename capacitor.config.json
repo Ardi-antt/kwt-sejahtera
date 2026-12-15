@@ -1,0 +1,7 @@
+{
+  "appId": "id.kwt.sejahtera",
+  "appName": "KWT Sejahtera",
+  "webDir": "public",
+  "server": { "androidScheme": "http", "cleartext": true },
+  "android": { "allowMixedContent": true }
+}

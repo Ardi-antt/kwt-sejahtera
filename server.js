@@ -1,0 +1,526 @@
+// Server E-Katalog KWT Sejahtera - tanpa dependensi (Node.js >= 18)
+// Satu server melayani Web Desktop, Web Mobile & APK, semua tersinkron lewat API + SSE.
+const http = require('http');
+const tls = require('tls');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const PORT = process.env.PORT || 3000;
+const DB_FILE = process.env.DB_FILE || path.join(__dirname, 'data', 'db.json');
+const PUBLIC = path.join(__dirname, 'public');
+const KWT_COORD = { lat: -5.1150, lng: 105.3090, label: 'Sekretariat KWT Sejahtera, Dusun Cepaka' };
+function getEnv(key) {
+  if (process.env[key]) return String(process.env[key]).trim();
+  try {
+    const raw = fs.readFileSync(path.join(__dirname, '.env'), 'utf8');
+    const re = new RegExp('^\\s*' + key + '\\s*=\\s*([^\\r\\n#]+)', 'm');
+    const m = raw.match(re);
+    return m ? m[1].replace(/^["']|["']$/g, '').trim() : '';
+  } catch { return ''; }
+}
+function sendSmtpEmail(to, subject, text) {
+  const host = getEnv('SMTP_HOST') || 'smtp.gmail.com';
+  const port = +(getEnv('SMTP_PORT') || 465);
+  const user = getEnv('SMTP_USER');
+  const pass = getEnv('SMTP_PASS');
+  if (!user || !pass) return Promise.resolve(false);
+  return new Promise((resolve, reject) => {
+    const sock = tls.connect({ host, port, servername: host });
+    const cmds = [
+      `EHLO kwt.local`,
+      `AUTH LOGIN`,
+      Buffer.from(user).toString('base64'),
+      Buffer.from(pass).toString('base64'),
+      `MAIL FROM:<${user}>`,
+      `RCPT TO:<${to}>`,
+      `DATA`,
+      `From: "KWT Sejahtera Dusun Cepaka" <${user}>\r\nTo: <${to}>\r\nSubject: ${subject}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${text}\r\n.`,
+      `QUIT`
+    ];
+    let step = 0, buf = '';
+    sock.setTimeout(10000, () => { sock.destroy(); reject(new Error('SMTP timeout')); });
+    sock.on('error', reject);
+    sock.on('data', chunk => {
+      buf += chunk.toString();
+      if (!/(^|\r\n)\d{3} .*\r\n$/.test(buf)) return;
+      const code = parseInt(buf.slice(-buf.length).match(/(\d{3}) [^\r\n]*\r\n$/)?.[1] || '0', 10);
+      buf = '';
+      if (code >= 400) { sock.destroy(); return reject(new Error('SMTP error ' + code)); }
+      if (step < cmds.length) sock.write(cmds[step++] + '\r\n');
+      else { sock.end(); resolve(true); }
+    });
+  });
+}
+
+// ---------------- DATABASE (JSON file) ----------------
+function hash(pw, salt = crypto.randomBytes(8).toString('hex')) {
+  return salt + ':' + crypto.scryptSync(pw, salt, 32).toString('hex');
+}
+function verify(pw, stored) {
+  const [salt] = stored.split(':');
+  return hash(pw, salt) === stored;
+}
+let db;
+function seed() {
+  return {
+    seq: { user: 1, order: 1, msg: 1, cash: 1, prod: 1 },
+    users: [{
+      id: 'ADM-001',
+      role: 'admin',
+      username: 'kwtsejahtera01',
+      name: 'Admin KWT Sejahtera',
+      password: hash('kwtdusuncempaka'),
+      phone: '',
+      email: 'kwtsejahtera01@gmail.com',
+      address: 'Dusun Cepaka',
+      lat: KWT_COORD.lat,
+      lng: KWT_COORD.lng,
+      avatar: ''
+    }],
+    products: [],
+    orders: [], messages: [], cashflow: [], sessions: {}
+  };
+}
+let pgPool = null;
+let saveTimer = null;
+let saveQueue = Promise.resolve();
+
+async function initStorage() {
+  const dbUrl = getEnv('DATABASE_URL');
+  if (dbUrl) {
+    const { Pool } = require('pg');
+    const isLocal = /localhost|127\.0\.0\.1/.test(dbUrl);
+    pgPool = new Pool({ connectionString: dbUrl, ssl: isLocal ? false : { rejectUnauthorized: false } });
+    await pgPool.query('CREATE TABLE IF NOT EXISTS kwt_store (id TEXT PRIMARY KEY, data JSONB NOT NULL, updated_at TIMESTAMPTZ DEFAULT NOW())');
+    const r = await pgPool.query("SELECT data FROM kwt_store WHERE id = 'main'");
+    if (r.rows.length) {
+      db = r.rows[0].data;
+    } else {
+      db = seed();
+      await persistNow();
+    }
+    console.log('  Storage : PostgreSQL Cloud (permanen)');
+  } else {
+    try { db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch { db = seed(); await persistNow(); }
+    console.log('  Storage : File lokal (' + DB_FILE + ')');
+  }
+}
+
+async function persistNow() {
+  if (!db) return;
+  if (pgPool) {
+    const snap = JSON.stringify(db);
+    saveQueue = saveQueue.then(() =>
+      pgPool.query("INSERT INTO kwt_store (id, data, updated_at) VALUES ('main', $1::jsonb, NOW()) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()", [snap])
+    ).catch(e => console.error('[PG SAVE]', e.message));
+    return saveQueue;
+  }
+  fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
+  fs.writeFileSync(DB_FILE, JSON.stringify(db));
+}
+
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => { persistNow(); }, 150);
+}
+
+// ---------------- REALTIME (SSE) ----------------
+const clients = new Set(); // { res, userId, role }
+function emit(event, data, { toUser, toAdmins } = {}) {
+  const payload = `event: ${event}\ndata: ${JSON.stringify(data || {})}\n\n`;
+  for (const c of clients) {
+    if ((toUser && c.userId === toUser) || (toAdmins && c.role === 'admin') || (!toUser && !toAdmins)) c.res.write(payload);
+  }
+}
+const calls = {}; // customerId -> { from:'admin'|'customer', status:'ringing'|'active', startedAt }
+
+// ---------------- HELPERS ----------------
+const otps = {}; // email -> { code, exp, tries, last }
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon' };
+
+function send(res, code, obj) {
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
+  res.end(JSON.stringify(obj));
+}
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let s = '';
+    req.on('data', d => { s += d; if (s.length > 12e6) { reject(new Error('Terlalu besar')); req.destroy(); } });
+    req.on('end', () => { try { resolve(s ? JSON.parse(s) : {}); } catch { reject(new Error('JSON tidak valid')); } });
+  });
+}
+const pub = u => u && ({ id: u.id, role: u.role, username: u.username, name: u.name, phone: u.phone, email: u.email, address: u.address, lat: u.lat, lng: u.lng, avatar: u.avatar });
+const rating = p => ({ avg: p.reviews.length ? +(p.reviews.reduce((a, r) => a + r.stars, 0) / p.reviews.length).toFixed(1) : 0, count: p.reviews.length });
+const prodOut = p => ({ ...p, rating: rating(p) });
+function haversine(a, b, c, d) {
+  const R = 6371, t = x => x * Math.PI / 180;
+  const dLat = t(c - a), dLng = t(d - b);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(t(a)) * Math.cos(t(c)) * Math.sin(dLng / 2) ** 2;
+  return +(2 * R * Math.asin(Math.sqrt(h))).toFixed(1);
+}
+function deliveryFee(type, km) {
+  if (type === 'ambil') return 0;
+  if (km <= 1) return 2000;
+  if (km <= 3) return 5000;
+  if (km <= 5) return 8000;
+  return 8000 + Math.ceil(km - 5) * 2000;
+}
+function newSession(user) {
+  const token = crypto.randomBytes(24).toString('hex');
+  db.sessions[token] = user.id; save();
+  return token;
+}
+function createCustomer({ username, name, phone, email, password, googleId, avatar }) {
+  const id = 'USR-' + String(db.seq.user++).padStart(3, '0');
+  let un = String(username || 'user').toLowerCase().replace(/[^a-z0-9._]/g, '') || 'user';
+  while (db.users.some(x => x.username.toLowerCase() === un)) un = un + db.seq.user;
+  const u = { id, role: 'customer', username: un, name, phone: phone || '', email: email || '', password: hash(password || crypto.randomBytes(8).toString('hex')), address: '', lat: null, lng: null, avatar: avatar || '', googleId };
+  db.users.push(u); save();
+  return u;
+}
+function addMessage(m) {
+  const msg = { id: db.seq.msg++, ts: Date.now(), readByAdmin: false, readByCustomer: false, ...m };
+  db.messages.push(msg); save();
+  emit('chat', { customerId: m.customerId, from: m.from, type: m.type }, { toUser: m.customerId, toAdmins: true });
+  return msg;
+}
+
+// ---------------- API ----------------
+async function api(req, res, url) {
+  const route = req.method + ' ' + url.pathname;
+  const body = req.method === 'POST' || req.method === 'PUT' || req.method === 'DELETE' ? await readBody(req).catch(e => ({ __err: e.message })) : {};
+  if (body.__err) return send(res, 400, { error: body.__err });
+
+  const token = (req.headers.authorization || '').replace('Bearer ', '') || url.searchParams.get('token');
+  const me = db.users.find(u => u.id === db.sessions[token]);
+  const needAuth = () => { if (!me) { send(res, 401, { error: 'Silakan login' }); return false; } return true; };
+  const needAdmin = () => { if (!needAuth()) return false; if (me.role !== 'admin') { send(res, 403, { error: 'Khusus admin' }); return false; } return true; };
+
+  // ---- AUTH ----
+  if (route === 'POST /api/login') {
+    const u = db.users.find(x => x.username.toLowerCase() === String(body.username || '').toLowerCase() || (x.email && x.email.toLowerCase() === String(body.username || '').toLowerCase()));
+    if (!u || !verify(String(body.password || ''), u.password)) return send(res, 401, { error: 'Username atau password salah' });
+    return send(res, 200, { token: newSession(u), user: pub(u) });
+  }
+  if (route === 'POST /api/otp/send') {
+    const email = String(body.email || '').trim().toLowerCase();
+    if (!/^\S+@\S+\.\S+$/.test(email)) return send(res, 400, { error: 'Format email tidak valid' });
+    if (db.users.some(u => u.email && u.email.toLowerCase() === email)) return send(res, 400, { error: 'Email sudah terdaftar' });
+    const o = otps[email];
+    if (o && Date.now() - o.last < 60000) return send(res, 429, { error: 'Tunggu 60 detik sebelum kirim ulang' });
+    const code = String(crypto.randomInt(100000, 999999));
+    otps[email] = { code, exp: Date.now() + 5 * 60000, tries: 3, last: Date.now(), verified: false };
+    try {
+      const sent = await sendSmtpEmail(email, 'Kode Verifikasi OTP — KWT Sejahtera', `Halo,\n\nKode OTP pendaftaran akun E-Katalog KWT Sejahtera Dusun Cepaka Anda adalah: ${code}\n\nKode berlaku selama 5 menit. Jangan bagikan kode ini kepada siapa pun.`);
+      if (sent) return send(res, 200, { ok: true, delivery: 'email' });
+    } catch (e) {
+      console.error('[SMTP OTP]', e.message);
+    }
+    return send(res, 200, { ok: true, delivery: 'instant', code });
+  }
+  if (route === 'POST /api/otp/verify') {
+    const email = String(body.email || '').trim().toLowerCase();
+    const o = otps[email];
+    if (!o || Date.now() > o.exp) return send(res, 400, { error: 'Kode kedaluwarsa, kirim ulang' });
+    if (o.tries <= 0) return send(res, 400, { error: 'Percobaan habis, kirim ulang kode' });
+    if (o.code !== String(body.code)) { o.tries--; return send(res, 400, { error: `Kode salah. Sisa percobaan ${o.tries}` }); }
+    o.verified = true; return send(res, 200, { ok: true });
+  }
+  if (route === 'POST /api/signup') {
+    const { username, name, phone, email, password } = body;
+    if (!username || !name || !phone || !email || !password) return send(res, 400, { error: 'Lengkapi semua data' });
+    if (String(password).length < 6) return send(res, 400, { error: 'Password minimal 6 karakter' });
+    if (!otps[String(email).toLowerCase()]?.verified) return send(res, 400, { error: 'Verifikasi email dengan OTP terlebih dahulu' });
+    if (db.users.some(u => u.username.toLowerCase() === String(username).toLowerCase())) return send(res, 400, { error: 'Username sudah dipakai' });
+    const u = createCustomer({ username, name, phone, email: String(email).toLowerCase(), password });
+    delete otps[String(email).toLowerCase()];
+    return send(res, 200, { token: newSession(u), user: pub(u) });
+  }
+  if (route === 'POST /api/google') {
+    const clientId = getEnv('GOOGLE_CLIENT_ID');
+    if (!clientId) return send(res, 503, { error: 'GOOGLE_CLIENT_ID belum diatur di file .env server' });
+    let info;
+    try {
+      if (body.accessToken) {
+        const tRes = await fetch('https://oauth2.googleapis.com/tokeninfo?access_token=' + encodeURIComponent(body.accessToken));
+        const tData = await tRes.json();
+        if (!tRes.ok || (tData.aud !== clientId && tData.azp !== clientId)) return send(res, 401, { error: 'Token Google tidak valid' });
+        const uRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: 'Bearer ' + body.accessToken } });
+        info = await uRes.json();
+        if (!uRes.ok || !info.email) return send(res, 401, { error: 'Gagal mengambil profil Google' });
+      } else if (body.credential) {
+        const tRes = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(body.credential));
+        info = await tRes.json();
+        if (!tRes.ok || info.aud !== clientId || !info.email) return send(res, 401, { error: 'ID Token Google tidak valid' });
+      } else {
+        return send(res, 400, { error: 'Token Google wajib dikirim' });
+      }
+    } catch {
+      return send(res, 502, { error: 'Tidak dapat menghubungi server Google. Cek koneksi internet.' });
+    }
+    const email = String(info.email).toLowerCase();
+    let u = db.users.find(x => x.email && x.email.toLowerCase() === email);
+    if (!u) {
+      u = createCustomer({ username: email.split('@')[0], name: info.name || email.split('@')[0], email, googleId: info.sub || email, avatar: info.picture || '' });
+    } else {
+      if (!u.avatar && info.picture) { u.avatar = info.picture; save(); }
+      if (!u.googleId) { u.googleId = info.sub || email; save(); }
+    }
+    return send(res, 200, { token: newSession(u), user: pub(u) });
+  }
+  if (route === 'POST /api/logout') { delete db.sessions[token]; save(); return send(res, 200, { ok: true }); }
+  if (route === 'GET /api/me') { if (!needAuth()) return; return send(res, 200, { user: pub(me) }); }
+  if (route === 'PUT /api/me') {
+    if (!needAuth()) return;
+    if (body.username && db.users.some(u => u.id !== me.id && u.username.toLowerCase() === body.username.toLowerCase())) return send(res, 400, { error: 'Username sudah dipakai' });
+    for (const k of ['username', 'name', 'phone', 'email', 'address', 'lat', 'lng', 'avatar']) if (body[k] !== undefined) me[k] = body[k];
+    save(); return send(res, 200, { user: pub(me) });
+  }
+  if (route === 'GET /api/config') return send(res, 200, { kwt: KWT_COORD, googleClientId: getEnv('GOOGLE_CLIENT_ID') });
+
+  // ---- EVENTS (SSE) ----
+  if (route === 'GET /api/events') {
+    if (!needAuth()) return;
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no', 'Access-Control-Allow-Origin': '*' });
+    res.write('retry: 2000\n\n');
+    const c = { res, userId: me.id, role: me.role };
+    clients.add(c);
+    const ping = setInterval(() => res.write(': ping\n\n'), 25000);
+    req.on('close', () => { clearInterval(ping); clients.delete(c); });
+    return;
+  }
+
+  // ---- PRODUK ----
+  if (route === 'GET /api/products') return send(res, 200, { products: db.products.map(prodOut) });
+  if (route === 'POST /api/products') {
+    if (!needAdmin()) return;
+    const p = { id: db.seq.prod++, name: body.name, category: body.category || 'Lainnya', price: +body.price || 0, stock: +body.stock || 0, unit: body.unit || 'pcs', desc: body.desc || '', image: body.image || '', reviews: [] };
+    if (!p.name) return send(res, 400, { error: 'Nama produk wajib' });
+    db.products.push(p); save(); emit('products'); return send(res, 200, { product: prodOut(p) });
+  }
+  let m;
+  if ((m = url.pathname.match(/^\/api\/products\/(\d+)$/))) {
+    const p = db.products.find(x => x.id === +m[1]);
+    if (!p) return send(res, 404, { error: 'Produk tidak ditemukan' });
+    if (req.method === 'PUT') {
+      if (!needAdmin()) return;
+      for (const k of ['name', 'category', 'unit', 'desc', 'image']) if (body[k] !== undefined) p[k] = body[k];
+      if (body.price !== undefined) p.price = +body.price; if (body.stock !== undefined) p.stock = +body.stock;
+      save(); emit('products'); return send(res, 200, { product: prodOut(p) });
+    }
+    if (req.method === 'DELETE') {
+      if (!needAdmin()) return;
+      db.products = db.products.filter(x => x.id !== p.id); save(); emit('products'); return send(res, 200, { ok: true });
+    }
+    if (req.method === 'GET') return send(res, 200, { product: prodOut(p) });
+  }
+
+  // ---- PESANAN ----
+  if (route === 'GET /api/orders') {
+    if (!needAuth()) return;
+    const list = me.role === 'admin' ? db.orders : db.orders.filter(o => o.customerId === me.id);
+    return send(res, 200, { orders: list.slice().reverse() });
+  }
+  if (route === 'POST /api/orders') {
+    if (!needAuth()) return;
+    if (me.role === 'admin') return send(res, 403, { error: 'Admin tidak dapat memesan' });
+    const p = db.products.find(x => x.id === +body.productId); const qty = Math.max(1, +body.qty || 1);
+    if (!p) return send(res, 400, { error: 'Produk tidak ada' });
+    if (p.stock < qty) return send(res, 400, { error: 'Stok tidak cukup' });
+    const delivery = body.delivery === 'diantar' ? 'diantar' : 'ambil';
+    let distanceKm = 0;
+    if (delivery === 'diantar') {
+      if (body.lat == null || body.lng == null) return send(res, 400, { error: 'Pilih titik lokasi pengantaran' });
+      distanceKm = haversine(KWT_COORD.lat, KWT_COORD.lng, +body.lat, +body.lng);
+    }
+    const fee = deliveryFee(delivery, distanceKm);
+    const o = {
+      id: 'KWT-' + String(db.seq.order++).padStart(3, '0'), ts: Date.now(), updated: Date.now(), customerId: me.id, customer: me.name, phone: me.phone,
+      productId: p.id, product: p.name, unitPrice: p.price, qty, subtotal: p.price * qty, delivery, distanceKm, deliveryFee: fee, total: p.price * qty + fee,
+      address: delivery === 'ambil' ? 'Ambil di ' + KWT_COORD.label : (body.address || me.address), lat: body.lat ?? null, lng: body.lng ?? null,
+      payment: body.payment === 'qris' ? 'qris' : 'tunai', status: 'Menunggu Konfirmasi', rating: null, review: ''
+    };
+    p.stock -= qty; db.orders.push(o); save();
+    emit('orders', { orderId: o.id, status: o.status, action: 'created' }, { toUser: me.id, toAdmins: true }); emit('products');
+    return send(res, 200, { order: o });
+  }
+  if ((m = url.pathname.match(/^\/api\/orders\/(KWT-\d+)\/status$/)) && req.method === 'PUT') {
+    if (!needAdmin()) return;
+    const o = db.orders.find(x => x.id === m[1]);
+    const ST = ['Menunggu Konfirmasi', 'Diproses', 'Siap Diambil / Diantar', 'Selesai', 'Dibatalkan'];
+    if (!o || !ST.includes(body.status)) return send(res, 400, { error: 'Data tidak valid' });
+    if (o.status === body.status) return send(res, 200, { order: o });
+    if (body.status === 'Dibatalkan' && o.status !== 'Dibatalkan') { const p = db.products.find(x => x.id === o.productId); if (p) p.stock += o.qty; }
+    o.status = body.status;
+    o.updated = Date.now();
+    if (body.status === 'Selesai' && !db.cashflow.some(c => c.orderId === o.id)) {
+      db.cashflow.push({ id: db.seq.cash++, type: 'masuk', category: 'Penjualan', amount: o.total, note: `Pesanan ${o.id} - ${o.product}`, date: new Date().toISOString().slice(0, 10), orderId: o.id });
+      emit('cashflow', {}, { toAdmins: true });
+    }
+    save(); emit('orders', { orderId: o.id, status: o.status, action: 'updated' }, { toUser: o.customerId, toAdmins: true }); emit('products');
+    return send(res, 200, { order: o });
+  }
+  if ((m = url.pathname.match(/^\/api\/orders\/(KWT-\d+)\/rate$/)) && req.method === 'POST') {
+    if (!needAuth()) return;
+    const o = db.orders.find(x => x.id === m[1] && x.customerId === me.id);
+    if (!o || o.status !== 'Selesai') return send(res, 400, { error: 'Pesanan belum selesai' });
+    if (o.rating) return send(res, 400, { error: 'Sudah dinilai' });
+    const stars = Math.min(5, Math.max(1, +body.stars || 5));
+    o.rating = stars; o.review = body.review || '';
+    const p = db.products.find(x => x.id === o.productId);
+    if (p) p.reviews.push({ user: me.name, stars, text: o.review, ts: Date.now() });
+    save(); emit('products'); emit('orders', {}, { toUser: me.id, toAdmins: true });
+    return send(res, 200, { order: o });
+  }
+
+  // ---- CASHFLOW & REKAP (admin) ----
+  if (route === 'GET /api/cashflow') { if (!needAdmin()) return; return send(res, 200, { cashflow: db.cashflow.slice().reverse() }); }
+  if (route === 'POST /api/cashflow') {
+    if (!needAdmin()) return;
+    if (!['masuk', 'keluar'].includes(body.type) || !(+body.amount > 0)) return send(res, 400, { error: 'Data tidak valid' });
+    const c = { id: db.seq.cash++, type: body.type, category: body.category || 'Lainnya', amount: +body.amount, note: body.note || '', date: body.date || new Date().toISOString().slice(0, 10) };
+    db.cashflow.push(c); save(); emit('cashflow', {}, { toAdmins: true }); return send(res, 200, { entry: c });
+  }
+  if ((m = url.pathname.match(/^\/api\/cashflow\/(\d+)$/)) && req.method === 'DELETE') {
+    if (!needAdmin()) return;
+    db.cashflow = db.cashflow.filter(c => c.id !== +m[1]); save(); emit('cashflow', {}, { toAdmins: true }); return send(res, 200, { ok: true });
+  }
+
+  // ---- CHAT (terisolasi per customerId) ----
+  if (route === 'GET /api/chats') {
+    if (!needAuth()) return;
+    if (me.role === 'admin') {
+      const ids = [...new Set(db.messages.map(x => x.customerId))];
+      const threads = ids.map(id => {
+        const msgs = db.messages.filter(x => x.customerId === id); const u = db.users.find(x => x.id === id);
+        return { customerId: id, name: u?.name || id, avatar: u?.avatar || '', last: msgs[msgs.length - 1], unread: msgs.filter(x => x.from === 'customer' && !x.readByAdmin).length };
+      }).sort((a, b) => b.last.ts - a.last.ts);
+      return send(res, 200, { threads });
+    }
+    const msgs = db.messages.filter(x => x.customerId === me.id);
+    return send(res, 200, { unread: msgs.filter(x => x.from === 'admin' && !x.readByCustomer).length, last: msgs[msgs.length - 1] || null });
+  }
+  if (route === 'GET /api/chat') {
+    if (!needAuth()) return;
+    const cid = me.role === 'admin' ? url.searchParams.get('customerId') : me.id; // pelanggan hanya bisa melihat miliknya
+    const msgs = db.messages.filter(x => x.customerId === cid);
+    const u = db.users.find(x => x.id === cid);
+    return send(res, 200, { customerId: cid, customer: pub(u), messages: msgs });
+  }
+  if (route === 'POST /api/chat/read') {
+    if (!needAuth()) return;
+    const cid = me.role === 'admin' ? body.customerId : me.id;
+    for (const x of db.messages) if (x.customerId === cid) { if (me.role === 'admin' && x.from === 'customer') x.readByAdmin = true; if (me.role !== 'admin' && x.from === 'admin') x.readByCustomer = true; }
+    save(); emit('chat', { customerId: cid }, { toUser: cid, toAdmins: true }); return send(res, 200, { ok: true });
+  }
+  if (route === 'POST /api/chat') {
+    if (!needAuth()) return;
+    const cid = me.role === 'admin' ? body.customerId : me.id;
+    if (!db.users.some(u => u.id === cid && u.role === 'customer')) return send(res, 400, { error: 'Pelanggan tidak ditemukan' });
+    if (!body.text && !body.media && !body.productRef) return send(res, 400, { error: 'Pesan kosong' });
+    const msg = addMessage({ customerId: cid, from: me.role === 'admin' ? 'admin' : 'customer', type: 'text', text: String(body.text || '').slice(0, 2000), media: body.media || '', productRef: body.productRef || null });
+    emit('typing', { customerId: cid, by: null });
+    return send(res, 200, { message: msg });
+  }
+  if (route === 'POST /api/typing') {
+    if (!needAuth()) return;
+    const cid = me.role === 'admin' ? body.customerId : me.id;
+    // POV: admin mengetik -> hanya pelanggan tsb yang melihat; pelanggan mengetik -> hanya admin yang melihat
+    if (me.role === 'admin') emit('typing', { customerId: cid, by: body.typing ? 'admin' : null }, { toUser: cid });
+    else emit('typing', { customerId: cid, by: body.typing ? 'customer' : null }, { toAdmins: true });
+    return send(res, 200, { ok: true });
+  }
+
+  // ---- TELEPON (signaling terisolasi per customerId) ----
+  if (route === 'POST /api/call/start') {
+    if (!needAuth()) return;
+    const cid = me.role === 'admin' ? body.customerId : me.id;
+    if (calls[cid]) return send(res, 400, { error: 'Sedang ada panggilan' });
+    calls[cid] = { from: me.role === 'admin' ? 'admin' : 'customer', status: 'ringing', startedAt: Date.now() };
+    const info = { customerId: cid, from: calls[cid].from, customer: pub(db.users.find(u => u.id === cid)) };
+    if (me.role === 'admin') emit('call', { action: 'incoming', ...info }, { toUser: cid }); else emit('call', { action: 'incoming', ...info }, { toAdmins: true });
+    setTimeout(() => { if (calls[cid]?.status === 'ringing') finishCall(cid, 'missed'); }, 30000);
+    return send(res, 200, { ok: true });
+  }
+  if (route === 'POST /api/call/answer') {
+    if (!needAuth()) return;
+    const cid = me.role === 'admin' ? body.customerId : me.id; const c = calls[cid];
+    if (!c || c.status !== 'ringing') return send(res, 400, { error: 'Tidak ada panggilan' });
+    c.status = 'active'; c.answeredAt = Date.now();
+    emit('call', { action: 'answered', customerId: cid }, { toUser: cid, toAdmins: true });
+    return send(res, 200, { ok: true });
+  }
+  if (route === 'POST /api/call/signal') { // relay WebRTC offer/answer/ice
+    if (!needAuth()) return;
+    const cid = me.role === 'admin' ? body.customerId : me.id;
+    if (!calls[cid]) return send(res, 400, { error: 'Tidak ada panggilan' });
+    const data = { action: 'signal', customerId: cid, signal: body.signal };
+    if (me.role === 'admin') emit('call', data, { toUser: cid }); else emit('call', data, { toAdmins: true });
+    return send(res, 200, { ok: true });
+  }
+  if (route === 'POST /api/call/end') {
+    if (!needAuth()) return;
+    const cid = me.role === 'admin' ? body.customerId : me.id; const c = calls[cid];
+    if (!c) return send(res, 200, { ok: true });
+    finishCall(cid, c.status === 'active' ? 'answered' : (body.reject ? 'rejected' : 'missed'));
+    return send(res, 200, { ok: true });
+  }
+
+  // ---- REKAP ----
+  if (route === 'GET /api/dashboard') {
+    if (!needAdmin()) return;
+    const today = new Date().toISOString().slice(0, 10);
+    const masuk = db.cashflow.filter(c => c.type === 'masuk').reduce((a, c) => a + c.amount, 0);
+    const keluar = db.cashflow.filter(c => c.type === 'keluar').reduce((a, c) => a + c.amount, 0);
+    const byStatus = {}; db.orders.forEach(o => byStatus[o.status] = (byStatus[o.status] || 0) + 1);
+    return send(res, 200, { orders: db.orders.length, today: db.orders.filter(o => new Date(o.ts).toISOString().slice(0, 10) === today).length, byStatus, masuk, keluar, saldo: masuk - keluar, customers: db.users.filter(u => u.role === 'customer').length, lowStock: db.products.filter(p => p.stock <= 5).map(p => p.name) });
+  }
+  return send(res, 404, { error: 'Endpoint tidak ditemukan' });
+}
+
+function finishCall(cid, result) {
+  const c = calls[cid]; if (!c) return;
+  const dur = result === 'answered' ? Math.round((Date.now() - c.answeredAt) / 1000) : 0;
+  delete calls[cid];
+  addMessage({ customerId: cid, from: c.from, type: 'call', text: '', call: { result, duration: dur }, readByAdmin: true, readByCustomer: true });
+  emit('call', { action: 'ended', customerId: cid, result }, { toUser: cid, toAdmins: true });
+}
+
+// ---------------- SERVER ----------------
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE' }); return res.end(); }
+  if (url.pathname === '/health') {
+    return send(res, 200, { ok: true, status: 'online', storage: pgPool ? 'postgres' : 'file', uptime: Math.floor(process.uptime()) });
+  }
+  if (url.pathname.startsWith('/api/')) {
+    try { await api(req, res, url); } catch (e) { console.error(e); if (!res.headersSent) send(res, 500, { error: 'Kesalahan server' }); }
+    return;
+  }
+  let file = path.join(PUBLIC, decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname));
+  if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(PUBLIC, 'index.html');
+  res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+  fs.createReadStream(file).pipe(res);
+});
+
+async function shutdown() {
+  clearTimeout(saveTimer);
+  try { await persistNow(); } catch {}
+  if (pgPool) try { await pgPool.end(); } catch {}
+  process.exit(0);
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
+
+initStorage().then(() => {
+  server.listen(PORT, '0.0.0.0', () => {
+    const nets = require('os').networkInterfaces();
+    console.log(`\nE-Katalog KWT Sejahtera berjalan:\n  Lokal   : http://localhost:${PORT}`);
+    for (const n of Object.values(nets).flat()) if (n.family === 'IPv4' && !n.internal) console.log(`  Jaringan: http://${n.address}:${PORT}   (buka dari HP / APK)`);
+    console.log('  Admin   : kwtsejahtera01@gmail.com\n');
+  });
+}).catch(err => {
+  console.error('Gagal inisialisasi storage:', err);
+  process.exit(1);
+});

@@ -1,0 +1,23 @@
+{
+  "name": "ekatalog-kwt-sejahtera",
+  "version": "1.0.0",
+  "description": "E-Katalog & Kelola Pesanan KWT Sejahtera Dusun Cepaka (Web + APK, satu server tersinkron)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "cap:sync": "npx cap sync android",
+    "apk": "powershell -ExecutionPolicy Bypass -File build-apk.ps1"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/core": "^9.2.0"
+  }
+}

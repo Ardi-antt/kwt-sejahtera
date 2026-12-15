@@ -1,0 +1,1853 @@
+/* E-Katalog KWT Sejahtera — Terintegrasi Web Desktop, Mobile & APK */
+const IS_APP = !!window.Capacitor;
+const DEFAULT_SERVER = 'http://192.168.1.12:3100';
+let BASE = localStorage.getItem('server') || (IS_APP ? DEFAULT_SERVER : '');
+const $app = document.getElementById('app');
+
+const S = {
+  token: localStorage.getItem('token'),
+  user: null,
+  screen: 'home',
+  params: {},
+  products: [],
+  orders: [],
+  cashflow: [],
+  threads: [],
+  chat: null,
+  unread: 0,
+  notifSeen: +localStorage.getItem('notifSeen') || 0,
+  kwt: { lat: -5.115, lng: 105.309, label: 'Sekretariat KWT Sejahtera, Dusun Cepaka' },
+  googleClientId: '',
+  typing: null,
+  typingBy: {},
+  es: null,
+  call: null,
+  filter: 'semua',
+  catFilter: 'Semua',
+  search: '',
+  sort: 'default',
+  adminProdSearch: '',
+  dash: null,
+  signup: { otpSent: false, verified: false, otpCode: '', delivery: '', cooldown: 0, email: '' },
+  chatRef: null,
+  attachOpen: false,
+  rev: 5,
+  detailQty: 1,
+  kasCat: '',
+  returnOrder: null
+};
+
+// ---------------- HELPERS & SVG ICONS ----------------
+const rp = n => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const hm = ts => new Date(ts).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false }).replace('.', ':');
+const day = ts => {
+  const d = new Date(ts), t = new Date();
+  return d.toDateString() === t.toDateString() ? 'Hari ini' : d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+};
+const isAdmin = () => S.user?.role === 'admin';
+const img = p => (p.startsWith('/') && BASE ? BASE + p : p);
+const LOGO = img('/img/logo-kwt.png');
+
+const ICO = {
+  home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"/></svg>',
+  notif: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 1 0-12 0v3.2a2 2 0 0 1-.6 1.4L4 17h5m6 0a3 3 0 1 1-6 0h6z"/></svg>',
+  bag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M6 7h12l1 13H5L6 7zm3 0V5a3 3 0 0 1 6 0v2"/></svg>',
+  user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M20 21a8 8 0 0 0-16 0m8-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/></svg>',
+  dash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>',
+  box: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="m21 16-9 5-9-5V8l9-5 9 5v8zM3.3 8.2 12 13l8.7-4.8M12 21v-8"/></svg>',
+  order: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2M9 5h6M9 12h6M9 16h4"/></svg>',
+  wallet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7zm14 5h4"/></svg>',
+  chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M4 20h16M7 16v-5m5 5V7m5 9v-8"/></svg>',
+  chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M21 11.5a8.5 8.5 0 0 1-12.5 7.5L3 20l1.2-4.8A8.5 8.5 0 1 1 21 11.5z"/></svg>',
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="11" cy="11" r="7"/><path stroke-linecap="round" d="m20 20-3.5-3.5"/></svg>',
+  phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M22 16.9v3a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 3.1 5.2 2 2 0 0 1 5.1 3h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.8a2 2 0 0 1-.5 2.1L9 10.9a16 16 0 0 0 4.1 4.1l1.3-1.3a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>',
+  back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:18px;height:18px"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M15 19l-7-7 7-7"/></svg>',
+  logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:16px;height:16px"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H9m4 4v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1"/></svg>',
+  send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:18px;height:18px"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>',
+  eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>',
+  eyeOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3l18 18M10.6 10.6a3 3 0 1 0 4.2 4.2M9.9 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.5 17.5 0 0 1-3.2 4.2M6.6 6.6C4 8.3 2 12 2 12s3.5 7 10 7a9.8 9.8 0 0 0 4.4-1"/></svg>'
+};
+
+const defAv = (name = 'U') => {
+  const ch = (name || 'U').trim().charAt(0).toUpperCase();
+  return 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#10b981"/><stop offset="100%" stop-color="#047857"/></linearGradient></defs><rect width="80" height="80" fill="url(#g)"/><text x="40" y="50" text-anchor="middle" fill="#fff" font-family="sans-serif" font-size="32" font-weight="700">${ch}</text></svg>`);
+};
+const avatar = (u, cls = '') => `<img class="av ${cls}" src="${u?.avatar || defAv(u?.name)}" alt="">`;
+
+const greeting = () => {
+  const h = new Date().getHours();
+  if (h < 11) return 'Selamat Pagi';
+  if (h < 15) return 'Selamat Siang';
+  if (h < 18) return 'Selamat Sore';
+  return 'Selamat Malam';
+};
+
+const catVisual = cat => {
+  const c = (cat || '').toLowerCase();
+  if (c.includes('sayur')) return { cls: 'cat-sayur', art: '🥬' };
+  if (c.includes('olahan')) return { cls: 'cat-olahan', art: '🍘' };
+  if (c.includes('bibit')) return { cls: 'cat-bibit', art: '🌱' };
+  return { cls: '', art: '🌿' };
+};
+
+const qrisSvg = () => `<svg viewBox="0 0 120 120" width="150" height="150" aria-label="QRIS KWT Sejahtera">
+  <rect width="120" height="120" fill="#fff"/>
+  <rect x="8" y="8" width="28" height="28" rx="3" fill="none" stroke="#0f172a" stroke-width="5"/><rect x="16" y="16" width="12" height="12" fill="#0f172a"/>
+  <rect x="84" y="8" width="28" height="28" rx="3" fill="none" stroke="#0f172a" stroke-width="5"/><rect x="92" y="16" width="12" height="12" fill="#0f172a"/>
+  <rect x="8" y="84" width="28" height="28" rx="3" fill="none" stroke="#0f172a" stroke-width="5"/><rect x="16" y="92" width="12" height="12" fill="#0f172a"/>
+  <g fill="#0f172a">
+    <rect x="44" y="8" width="8" height="8"/><rect x="56" y="8" width="8" height="16"/><rect x="68" y="16" width="8" height="8"/>
+    <rect x="44" y="24" width="16" height="8"/><rect x="68" y="28" width="8" height="12"/><rect x="8" y="44" width="12" height="8"/>
+    <rect x="28" y="44" width="8" height="16"/><rect x="44" y="44" width="8" height="8"/><rect x="68" y="44" width="12" height="8"/>
+    <rect x="88" y="44" width="8" height="16"/><rect x="104" y="44" width="8" height="8"/><rect x="8" y="60" width="8" height="16"/>
+    <rect x="20" y="64" width="16" height="8"/><rect x="44" y="68" width="12" height="8"/><rect x="64" y="64" width="12" height="12"/>
+    <rect x="84" y="68" width="12" height="8"/><rect x="104" y="60" width="8" height="16"/><rect x="44" y="84" width="8" height="12"/>
+    <rect x="56" y="84" width="16" height="8"/><rect x="76" y="84" width="8" height="16"/><rect x="92" y="84" width="8" height="8"/>
+    <rect x="104" y="84" width="8" height="28"/><rect x="44" y="104" width="24" height="8"/><rect x="84" y="104" width="12" height="8"/>
+  </g>
+  <rect x="49" y="49" width="22" height="22" rx="4" fill="#10b981"/>
+  <text x="60" y="63" text-anchor="middle" fill="#fff" font-size="8" font-weight="800" font-family="sans-serif">KWT</text>
+</svg>`;
+
+function toast(t) {
+  const el = document.getElementById('toast');
+  el.textContent = t;
+  el.classList.add('show');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+async function api(path, method = 'GET', body) {
+  const r = await fetch(BASE + '/api' + path, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(S.token ? { Authorization: 'Bearer ' + S.token } : {}) },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    if (r.status === 401 && S.token && path !== '/login') doLogout(true);
+    throw new Error(j.error || 'Terjadi kesalahan');
+  }
+  return j;
+}
+
+function go(screen, params = {}) {
+  if (!S.user && ['order', 'orderForm', 'editprofil', 'chat', 'odetail', 'rate'].includes(screen)) {
+    toast('Silakan masuk atau buat akun terlebih dahulu');
+    screen = 'login';
+    params = {};
+  }
+  S.screen = screen;
+  S.params = params;
+  S.attachOpen = false;
+  if (screen === 'detail') S.detailQty = 1;
+  render();
+}
+
+function resizeImage(file, max = 800) {
+  return new Promise(res => {
+    const fr = new FileReader();
+    fr.onload = () => {
+      const im = new Image();
+      im.onload = () => {
+        const k = Math.min(1, max / Math.max(im.width, im.height));
+        const c = document.createElement('canvas');
+        c.width = im.width * k; c.height = im.height * k;
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        res(c.toDataURL('image/jpeg', .82));
+      };
+      im.src = fr.result;
+    };
+    fr.readAsDataURL(file);
+  });
+}
+
+function pickFile(capture) {
+  return new Promise(res => {
+    const i = document.createElement('input');
+    i.type = 'file'; i.accept = 'image/*';
+    if (capture) i.capture = 'environment';
+    i.onchange = () => i.files[0] ? resizeImage(i.files[0]).then(res) : res(null);
+    i.click();
+  });
+}
+
+const stars = (avg, n) => n
+  ? `<span class="rating-chip">★ ${avg} <span style="opacity:.75;font-weight:500">(${n})</span></span>`
+  : `<span class="mu" style="font-size:11.5px">★ Baru</span>`;
+
+const stCls = s => ({
+  'Menunggu Konfirmasi': 'y',
+  'Diproses': 'b',
+  'Siap Diambil / Diantar': '',
+  'Selesai': '',
+  'Dibatalkan': 'r'
+}[s] || 'g');
+
+const sponsor = (size = '') => `<div class="sponsor ${size}">
+  <span>Disponsori oleh:</span>
+  <img src="${img('/img/sponsor-kaditrack.jpg')}" alt="Kaditrack Sejahtera" title="Kaditrack Sejahtera">
+  <img src="${img('/img/sponsor-ummetro.png')}" alt="UM Metro" title="Universitas Muhammadiyah Metro">
+</div>`;
+
+const fee_ = km => km <= 1 ? 2000 : km <= 3 ? 5000 : km <= 5 ? 8000 : 8000 + Math.ceil(km - 5) * 2000;
+function hav(a, b, c, d) {
+  const t = x => x * Math.PI / 180;
+  const h = Math.sin(t(c - a) / 2) ** 2 + Math.cos(t(a)) * Math.cos(t(c)) * Math.sin(t(d - b) / 2) ** 2;
+  return +(2 * 6371 * Math.asin(Math.sqrt(h))).toFixed(1);
+}
+const PRESET_LOCS = [
+  { label: 'Area Dusun Cepaka (Sekitar KWT)', addr: 'Dusun Cepaka', lat: -5.1150, lng: 105.3090 }
+];
+
+// ---------------- BOOT & AUTH ----------------
+async function boot() {
+  if (IS_APP && !BASE) BASE = DEFAULT_SERVER;
+  try {
+    const cfg = await api('/config');
+    S.kwt = cfg.kwt;
+    S.googleClientId = cfg.googleClientId || '';
+    if (IS_APP) localStorage.setItem('server', BASE);
+  } catch {
+    if (IS_APP) return renderServerSetup('Tidak dapat terhubung ke server. Pastikan server aktif & HP berada di jaringan yang sama.');
+  }
+  if (S.token) {
+    try { S.user = (await api('/me')).user; }
+    catch { S.token = null; localStorage.removeItem('token'); }
+  }
+  await afterAuth();
+}
+
+function renderServerSetup(msg) {
+  $app.innerHTML = `<div class="shell"><div class="auth-wrap"><div class="auth-card">
+    <img class="auth-logo" src="${LOGO}" alt="KWT">
+    <h2 class="c">Hubungkan ke Server</h2>
+    <div class="mu c">Masukkan alamat server KWT (mis. http://192.168.1.12:3100)</div>
+    <label>Alamat Server</label>
+    <input id="srv" value="${esc(BASE || 'http://192.168.1.12:3100')}" inputmode="url">
+    <div class="err">${esc(msg || '')}</div>
+    <button id="srvgo" class="full">Simpan &amp; Sambungkan</button>
+  </div></div></div>`;
+  document.getElementById('srvgo').onclick = () => {
+    localStorage.setItem('server', document.getElementById('srv').value.trim().replace(/\/$/, ''));
+    location.reload();
+  };
+}
+
+async function afterAuth() {
+  document.body.classList.toggle('admin', isAdmin());
+  S.screen = isAdmin() ? 'dash' : 'home';
+  await loadAll();
+  connectSSE();
+  render();
+}
+
+async function loadAll() {
+  const jobs = [api('/products').then(r => S.products = r.products)];
+  if (S.user) {
+    jobs.push(api('/orders').then(r => S.orders = r.orders));
+    jobs.push(loadChatSummary());
+    if (isAdmin()) {
+      jobs.push(api('/cashflow').then(r => S.cashflow = r.cashflow));
+      jobs.push(api('/dashboard').then(r => S.dash = r));
+    }
+  }
+  await Promise.all(jobs.map(p => p.catch(() => 0)));
+}
+
+async function loadChatSummary() {
+  const r = await api('/chats');
+  if (isAdmin()) {
+    S.threads = r.threads;
+    S.unread = r.threads.reduce((a, t) => a + t.unread, 0);
+  } else {
+    S.unread = r.unread;
+  }
+}
+
+function connectSSE() {
+  if (S.es) S.es.close();
+  if (!S.token) return;
+  S.es = new EventSource(BASE + '/api/events?token=' + S.token);
+  S.es.addEventListener('products', () => api('/products').then(r => { S.products = r.products; softRender(); }));
+  S.es.addEventListener('orders', e => {
+    const d = JSON.parse(e.data || '{}');
+    if (d.action === 'updated' && !isAdmin()) toast(`🔔 Pesanan ${d.orderId}: ${d.status}`);
+    if (d.action === 'created' && isAdmin()) toast(`🧾 Pesanan baru masuk: ${d.orderId}`);
+    api('/orders').then(r => {
+      S.orders = r.orders;
+      if (isAdmin()) api('/dashboard').then(ds => S.dash = ds);
+      softRender();
+    });
+  });
+  S.es.addEventListener('cashflow', () => Promise.all([
+    api('/cashflow').then(r => S.cashflow = r.cashflow),
+    api('/dashboard').then(d => S.dash = d)
+  ]).then(softRender));
+  S.es.addEventListener('chat', async e => {
+    const d = JSON.parse(e.data || '{}');
+    await loadChatSummary();
+    const viewing = S.chat && (isAdmin() ? S.chat.customerId === d.customerId : true) && ['chat', 'achat'].includes(S.screen);
+    if (viewing) await openChat(S.chat.customerId, true);
+    else {
+      const fromOther = (isAdmin() && d.from === 'customer') || (!isAdmin() && d.from === 'admin');
+      if (fromOther && d.type !== 'call') toast('💬 Pesan baru masuk');
+      softRender();
+    }
+  });
+  S.es.addEventListener('typing', e => {
+    const d = JSON.parse(e.data);
+    S.typingBy[d.customerId] = d.by;
+    if (S.chat && S.chat.customerId === d.customerId) { S.typing = d.by; updateTyping(); }
+    if (isAdmin() && S.screen === 'achats') softRender();
+  });
+  S.es.addEventListener('call', e => onCallEvent(JSON.parse(e.data)));
+}
+
+function softRender() {
+  if (!['chat', 'achat', 'login', 'signup', 'editprofil', 'order', 'rate'].includes(S.screen)) render();
+}
+
+function doLogout(silent) {
+  if (S.token && !silent) api('/logout', 'POST').catch(() => 0);
+  S.token = null; S.user = null;
+  localStorage.removeItem('token');
+  S.es && S.es.close();
+  S.orders = []; S.chat = null; S.unread = 0; S.threads = [];
+  document.body.classList.remove('admin');
+  go('home');
+  if (!silent) toast('Berhasil keluar dari akun');
+}
+
+// ---------------- RENDER ROOT ----------------
+function notifCount() {
+  return S.user && !isAdmin() ? S.orders.filter(o => (o.updated || o.ts) > S.notifSeen).length : 0;
+}
+
+function render() {
+  const a = isAdmin();
+  const scr = S.screen;
+  const noNav = ['login', 'signup', 'chat', 'achat'].includes(scr);
+  const V = screens[scr] || screens.home;
+  const out = V();
+
+  const nav = a
+    ? [
+        ['dash', ICO.dash, 'Dash', 'Dashboard'],
+        ['produk', ICO.box, 'Produk', 'Kelola Produk'],
+        ['order', ICO.order, 'Pesanan', 'Kelola Pesanan'],
+        ['kas', ICO.wallet, 'Kas', 'Kelola Cashflow'],
+        ['rekap', ICO.chart, 'Rekap', 'Rekap & Laporan'],
+        ['achats', ICO.chat, 'Chat', 'Chat Pelanggan']
+      ]
+    : [
+        ['home', ICO.home, 'Home', 'Home'],
+        ['notif', ICO.notif, 'Notifikasi', 'Notifikasi'],
+        ['ekatalog', ICO.bag, 'Ekatalog', 'E-Katalog'],
+        ['profil', ICO.user, 'Profil', 'Profil']
+      ];
+  const navOn = scr === 'achat' ? 'achats' : (scr === 'detail' ? 'ekatalog' : (scr === 'editprofil' || scr === 'odetail' || scr === 'rate' ? 'profil' : scr));
+
+  const navHtml = `<nav class="nav">
+    ${a ? `<div class="sidebar-brand"><img src="${LOGO}" alt=""><div><div class="b" style="font-size:14px">Admin KWT</div><div class="mu" style="font-size:11px">Dusun Cepaka</div></div></div>` : ''}
+    ${nav.map(([k, ic, sh, fl]) => `<button class="${navOn === k ? 'on' : ''}" data-go="${k}">
+      <span class="ic-wrap">${ic}</span>
+      <span class="lbl-short">${sh}</span><span class="lbl-full">${fl}</span>
+      ${k === 'achats' && S.unread ? `<span class="badge">${S.unread}</span>` : ''}
+      ${k === 'notif' && notifCount() ? `<span class="badge">${notifCount()}</span>` : ''}
+    </button>`).join('')}
+  </nav>`;
+
+  const topNavHtml = !a && !noNav ? `<div class="top-nav">${nav.map(([k, ic, sh]) =>
+    `<button class="${navOn === k ? 'on' : ''}" data-go="${k}">${ic}<span>${sh}</span>${k === 'notif' && notifCount() ? `<span class="badge">${notifCount()}</span>` : ''}</button>`
+  ).join('')}</div>` : '';
+
+  const rightHeader = a
+    ? `<button class="red-soft sm" data-act="logout">${ICO.logout} Keluar</button>`
+    : (S.user
+        ? `<button class="sec icon-btn" data-go="chat" title="Chat Admin KWT" style="position:relative">${ICO.chat}${S.unread ? `<span class="badge tr">${S.unread}</span>` : ''}</button>`
+        : `<button class="sm" data-go="login">Masuk</button>`);
+
+  const header = out.noHeader ? '' : `<header class="top">
+    ${out.backTo ? `<button class="sec icon-btn" data-go="${out.backTo}">${ICO.back}</button>` : `<img class="brand-logo" src="${LOGO}" alt="Logo KWT">`}
+    <h1>${esc(out.title || 'KWT Sejahtera')}<small>${out.sub || '<span class="live-dot"></span>Dusun Cepaka'}</small></h1>
+    ${topNavHtml}
+    ${rightHeader}
+  </header>`;
+
+  const showDesktopAdminNav = a && scr === 'achat' && matchMedia('(min-width:900px)').matches;
+  $app.innerHTML = `<div class="shell">
+    ${(a && !noNav) || showDesktopAdminNav ? navHtml : ''}
+    <div class="pane">
+      ${header}
+      ${out.fullBody ? out.html : `<main class="main anim-in">${out.html}</main>`}
+      ${!a && !noNav ? navHtml : ''}
+    </div>
+  </div>`;
+  out.after && out.after();
+}
+
+// ---------------- EVENT DELEGATION ----------------
+document.addEventListener('click', async e => {
+  const lb = document.getElementById('lightbox');
+  if (e.target.closest('#lightbox')) { lb.innerHTML = ''; return; }
+  if (e.target.matches('img.m')) { lb.innerHTML = `<img src="${e.target.src}" alt="Preview">`; return; }
+
+  const t = e.target.closest('[data-go],[data-act]');
+  if (!t) {
+    if (S.attachOpen && !e.target.closest('.attach,.plus')) {
+      S.attachOpen = false;
+      document.querySelector('.attach')?.remove();
+      document.querySelector('.compose .plus')?.classList.remove('open');
+    }
+    return;
+  }
+  if (['SELECT', 'TEXTAREA'].includes(t.tagName) || (t.tagName === 'INPUT' && t.type !== 'checkbox')) return;
+  if (t.dataset.go) {
+    e.preventDefault();
+    const g = t.dataset.go;
+    if (g === 'chat') {
+      if (!S.user) return go('login');
+      return openChat(S.user.id).then(() => go('chat'));
+    }
+    if (g === 'notif') { S.notifSeen = Date.now(); localStorage.setItem('notifSeen', S.notifSeen); }
+    if (g === 'achats') await loadChatSummary().catch(() => 0);
+    return go(g, t.dataset.p ? JSON.parse(t.dataset.p) : {});
+  }
+  const fn = actions[t.dataset.act];
+  if (fn) {
+    e.stopPropagation();
+    try { await fn(t); } catch (er) { toast(er.message); }
+  }
+});
+
+document.addEventListener('input', e => {
+  if (e.target.id === 'chat-input') sendTyping(!!e.target.value);
+  if (e.target.id === 'q-search') {
+    S.search = e.target.value;
+    updateProductGrid();
+  }
+  if (e.target.id === 'adm-psearch') {
+    S.adminProdSearch = e.target.value;
+    updateAdminProdList();
+  }
+});
+
+window.addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset?.act === 'setstatus' || t.dataset?.act === 'orderchg') actions[t.dataset.act](t).catch(er => toast(er.message));
+  if (t.dataset?.act === 'parselink') actions.parselink(t);
+  if (t.id === 'ep-lat' || t.id === 'ep-lng') {
+    const la = v('ep-lat').trim(), lo = v('ep-lng').trim();
+    const mw = document.getElementById('ep-mapwrap');
+    if (mw && la && lo && !isNaN(+la) && !isNaN(+lo)) mw.innerHTML = `<iframe class="map" src="https://maps.google.com/maps?q=${la},${lo}&z=16&output=embed"></iframe>`;
+  }
+});
+
+// ---------------- CUSTOMER SCREENS ----------------
+const screens = {};
+
+function filteredProducts() {
+  const q = S.search.trim().toLowerCase();
+  let list = S.products.filter(p =>
+    (S.catFilter === 'Semua' || p.category === S.catFilter) &&
+    (!q || p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q) || (p.desc || '').toLowerCase().includes(q))
+  );
+  if (S.sort === 'cheap') list = list.slice().sort((a, b) => a.price - b.price);
+  if (S.sort === 'rating') list = list.slice().sort((a, b) => (b.rating.avg || 0) - (a.rating.avg || 0));
+  return list;
+}
+
+function prodCard(p) {
+  const v = catVisual(p.category);
+  const low = p.stock <= 5;
+  return `<div class="p-card" data-go="detail" data-p='{"id":${p.id}}'>
+    <div class="p-thumb ${v.cls}">
+      ${p.image ? `<img src="${p.image}" alt="${esc(p.name)}">` : `<span class="p-art">${v.art}</span>`}
+      <span class="p-cat-tag">${esc(p.category)}</span>
+      <span class="p-stock-tag ${low ? 'low' : ''}">${p.stock > 0 ? `Stok ${p.stock}` : 'Habis'}</span>
+    </div>
+    <div class="p-body">
+      <div class="p-name">${esc(p.name)}</div>
+      <div>${stars(p.rating.avg, p.rating.count)}</div>
+      <div class="p-foot">
+        <div><div class="p-price">${rp(p.price)}</div><div class="p-unit">/ ${esc(p.unit)}</div></div>
+        <button class="q-add" data-act="quickorder" data-id="${p.id}" title="Pesan cepat" ${p.stock ? '' : 'disabled'}>+</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function updateProductGrid() {
+  const clr = document.getElementById('clr-search');
+  if (clr) clr.style.display = S.search ? '' : 'none';
+  const g = document.getElementById('prod-grid');
+  if (!g) return;
+  const list = filteredProducts();
+  g.innerHTML = list.map(prodCard).join('') || `<div class="card c mu" style="grid-column:1/-1;padding:24px">Produk "${esc(S.search)}" tidak ditemukan.</div>`;
+}
+
+screens.home = () => {
+  const cats = ['Semua', ...new Set(S.products.map(p => p.category))];
+  const featured = filteredProducts().slice(0, 6);
+  const activeOrders = S.orders.filter(o => !['Selesai', 'Dibatalkan'].includes(o.status)).length;
+  return {
+    title: 'KWT Sejahtera',
+    html: `
+      <div class="hero">
+        <div class="hero-in">
+          <img class="hero-logo" src="${LOGO}" alt="Logo KWT">
+          <div class="sp">
+            <span class="hero-tag">🌿 ${greeting()}${S.user ? ', ' + esc(S.user.name.split(' ')[0]) : ''}</span>
+            <div class="b" style="font-size:17px;line-height:1.25">Kelompok Wanita Tani Sejahtera</div>
+            <div style="font-size:12px;opacity:.9;margin-top:3px">Produk segar, olahan &amp; bibit langsung dari Dusun Cepaka</div>
+          </div>
+        </div>
+        <div class="hero-actions">
+          <button class="h-pri" data-go="ekatalog">🛍️ Belanja Sekarang</button>
+          ${S.user
+            ? `<button class="h-sec" data-go="profil">🧾 Pesanan${activeOrders ? ` (${activeOrders})` : ''}</button>`
+            : `<button class="h-sec" data-go="signup">✨ Buat Akun</button>`}
+        </div>
+      </div>
+
+      <div class="search-wrap">
+        ${ICO.search}
+        <input id="q-search" value="${esc(S.search)}" placeholder="Cari keripik, sayur segar, bibit...">
+        <button class="clr" id="clr-search" data-act="clrsearch" style="${S.search ? '' : 'display:none'}">✕</button>
+      </div>
+
+      <div class="tabs">
+        ${cats.map(c => {
+          const n = c === 'Semua' ? S.products.length : S.products.filter(p => p.category === c).length;
+          return `<button class="${S.catFilter === c ? 'on' : ''}" data-act="cat" data-v="${esc(c)}">${esc(c)} <span class="cnt">${n}</span></button>`;
+        }).join('')}
+      </div>
+
+      <div class="section-hd">
+        <h2>Produk Pilihan</h2>
+        <button class="ghost xs" data-go="ekatalog">Lihat semua →</button>
+      </div>
+      <div class="prod-grid" id="prod-grid">
+        ${featured.map(prodCard).join('') || '<div class="card c col" style="grid-column:1/-1;padding:26px 16px"><div style="font-size:32px">🌿</div><div class="b">Katalog Produk Belum Tersedia</div><div class="mu">Produk hasil tani &amp; olahan KWT Sejahtera akan tampil di sini setelah ditambahkan oleh Admin.</div></div>'}
+      </div>
+      ${sponsor()}
+    `
+  };
+};
+
+screens.ekatalog = () => {
+  const cats = ['Semua', ...new Set(S.products.map(p => p.category))];
+  const list = filteredProducts();
+  return {
+    title: 'E-Katalog Produk',
+    sub: `${S.products.length} produk tersedia`,
+    html: `
+      <div class="search-wrap">
+        ${ICO.search}
+        <input id="q-search" value="${esc(S.search)}" placeholder="Cari produk KWT...">
+        <button class="clr" id="clr-search" data-act="clrsearch" style="${S.search ? '' : 'display:none'}">✕</button>
+      </div>
+      <div class="tabs">
+        ${cats.map(c => {
+          const n = c === 'Semua' ? S.products.length : S.products.filter(p => p.category === c).length;
+          return `<button class="${S.catFilter === c ? 'on' : ''}" data-act="cat" data-v="${esc(c)}">${esc(c)} <span class="cnt">${n}</span></button>`;
+        }).join('')}
+      </div>
+      <div class="row" style="gap:6px">
+        <span class="mu" style="font-size:12px">Urutkan:</span>
+        <button class="xs ${S.sort === 'default' ? '' : 'sec'}" data-act="sort" data-v="default">Terbaru</button>
+        <button class="xs ${S.sort === 'cheap' ? '' : 'sec'}" data-act="sort" data-v="cheap">Termurah</button>
+        <button class="xs ${S.sort === 'rating' ? '' : 'sec'}" data-act="sort" data-v="rating">★ Terbaik</button>
+      </div>
+      <div class="prod-grid" id="prod-grid">
+        ${list.map(prodCard).join('') || '<div class="card c col" style="grid-column:1/-1;padding:26px 16px"><div style="font-size:32px">🛍️</div><div class="b">Belum Ada Produk</div><div class="mu">Produk akan muncul otomatis setelah ditambahkan oleh Admin KWT.</div></div>'}
+      </div>
+    `
+  };
+};
+
+screens.detail = () => {
+  const p = S.products.find(x => x.id === S.params.id);
+  if (!p) return { title: 'Detail Produk', backTo: 'ekatalog', html: '<div class="card c mu">Produk tidak ditemukan</div>' };
+  const vis = catVisual(p.category);
+  const stockPct = Math.min(100, Math.round((p.stock / 40) * 100));
+  return {
+    title: 'Detail Produk',
+    sub: p.category,
+    backTo: 'ekatalog',
+    html: `
+      <div class="card col" style="padding:0;overflow:hidden">
+        <div class="p-thumb ${vis.cls}" style="height:180px">
+          ${p.image ? `<img src="${p.image}" class="m" style="max-height:180px;border-radius:0;margin:0" alt="${esc(p.name)}">` : `<span class="p-art" style="font-size:66px">${vis.art}</span>`}
+          <span class="p-cat-tag">${esc(p.category)}</span>
+          <span class="p-stock-tag ${p.stock <= 5 ? 'low' : ''}">Stok ${p.stock} ${esc(p.unit)}</span>
+        </div>
+        <div class="col" style="padding:16px;gap:10px">
+          <div class="row" style="align-items:flex-start">
+            <div class="sp">
+              <div class="b" style="font-size:18px;line-height:1.25">${esc(p.name)}</div>
+              <div style="margin-top:4px">${stars(p.rating.avg, p.rating.count)}</div>
+            </div>
+            <div style="text-align:right">
+              <div class="b" style="font-size:18px;color:var(--pl)">${rp(p.price)}</div>
+              <div class="mu">/ ${esc(p.unit)}</div>
+            </div>
+          </div>
+          <p style="color:var(--tx2);font-size:13.5px">${esc(p.desc || 'Produk unggulan hasil Kelompok Wanita Tani Sejahtera Dusun Cepaka.')}</p>
+          <div class="col" style="gap:4px">
+            <div class="row"><span class="mu sp">Ketersediaan stok</span><span class="b" style="font-size:12px">${p.stock} ${esc(p.unit)}</span></div>
+            <div class="bar-track"><div class="bar-fill ${p.stock <= 5 ? 'red' : ''}" style="width:${stockPct}%"></div></div>
+          </div>
+          <div class="row" style="padding-top:6px;border-top:1px solid var(--bd)">
+            <div class="stepper">
+              <button data-act="dq" data-v="-1">−</button>
+              <span class="val" id="dq-val">${S.detailQty}</span>
+              <button data-act="dq" data-v="1">+</button>
+            </div>
+            <button class="sp" data-act="orderdetail" data-id="${p.id}" ${p.stock ? '' : 'disabled'}>
+              Pesan • <span id="dq-tot">${rp(p.price * S.detailQty)}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-hd">
+        <h2>Ulasan Pembeli (${p.reviews.length})</h2>
+        ${p.rating.count ? `<span class="stars">★ ${p.rating.avg} / 5.0</span>` : ''}
+      </div>
+      ${p.reviews.map(r => `<div class="card row" style="align-items:flex-start">
+        <img class="av" style="width:36px;height:36px" src="${defAv(r.user)}" alt="">
+        <div class="col sp" style="gap:3px">
+          <div class="row"><b class="sp">${esc(r.user)}</b><span class="stars">${'★'.repeat(r.stars)}${'☆'.repeat(5 - r.stars)}</span></div>
+          <div style="color:var(--tx2);font-size:13px">${esc(r.text || 'Produk bagus dan sesuai.')}</div>
+        </div>
+      </div>`).join('') || '<div class="card c mu">Belum ada ulasan. Jadilah pembeli pertama yang memberi penilaian!</div>'}
+    `
+  };
+};
+
+screens.notif = () => ({
+  title: 'Notifikasi',
+  sub: 'Update pesanan realtime',
+  html: !S.user
+    ? guestBox('Masuk untuk melihat notifikasi status pesanan Anda secara realtime.')
+    : (S.orders.map(o => `<div class="card tap row" data-go="odetail" data-p='{"id":"${o.id}"}'>
+        <div class="st-ic" style="width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--ps);font-size:18px;flex:none">🧾</div>
+        <div class="sp">
+          <div class="row"><b class="sp">${o.id}</b><span class="pill ${stCls(o.status)}">${o.status}</span></div>
+          <div style="font-size:13px;margin-top:2px">${esc(o.product)} ×${o.qty} • <b>${rp(o.total)}</b></div>
+          <div class="mu" style="font-size:11.5px;margin-top:2px">${new Date(o.ts).toLocaleString('id-ID')}</div>
+        </div>
+      </div>`).join('') || '<div class="card c col" style="padding:28px"><div style="font-size:34px">🔔</div><div class="b">Belum ada notifikasi</div><div class="mu">Pesanan Anda akan muncul di sini otomatis.</div><button class="sm" data-go="ekatalog">Mulai Belanja</button></div>')
+});
+
+function guestBox(msg = 'Buat akun untuk memesan produk, melacak pesanan, dan chat langsung dengan Admin KWT.') {
+  return `<div class="card col c" style="padding:24px 18px;gap:10px">
+    <img src="${LOGO}" style="width:68px;height:68px;border-radius:50%;background:#fff;padding:3px;margin:0 auto" alt="">
+    <div class="b" style="font-size:16px">Belum Masuk ke Akun</div>
+    <div class="mu">${esc(msg)}</div>
+    <button class="full" data-go="signup">✨ Daftar Akun Baru</button>
+    <button class="google-btn full" data-act="google">
+      <svg width="18" height="18" viewBox="0 0 24 24"><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/></svg>
+      Daftar / Masuk dengan Google
+    </button>
+    <button class="sec full" data-go="login">Sudah punya akun? Masuk</button>
+  </div>`;
+}
+
+screens.profil = () => {
+  if (!S.user) return { title: 'Profil', html: guestBox() + sponsor('sm') };
+  const u = S.user;
+  const f = {
+    semua: () => true,
+    berjalan: o => !['Selesai', 'Dibatalkan'].includes(o.status),
+    selesai: o => o.status === 'Selesai',
+    dibatalkan: o => o.status === 'Dibatalkan'
+  }[S.filter];
+  const nRun = S.orders.filter(o => !['Selesai', 'Dibatalkan'].includes(o.status)).length;
+  const nDone = S.orders.filter(o => o.status === 'Selesai').length;
+  return {
+    title: 'Profil Saya',
+    html: `
+      <div class="prof-hero">
+        <div class="row">
+          ${avatar(u, 'lg')}
+          <div class="col sp" style="gap:2px">
+            <div class="b" style="font-size:17px">${esc(u.name)}</div>
+            <div class="mu">@${esc(u.username)}</div>
+            <span class="id-chip" data-act="copyid" title="Salin ID Pelanggan">🆔 ${u.id} • Salin</span>
+          </div>
+        </div>
+        <div class="mini-stats">
+          <div class="mini-stat"><b>${S.orders.length}</b><span>Total</span></div>
+          <div class="mini-stat"><b style="color:var(--bll)">${nRun}</b><span>Berjalan</span></div>
+          <div class="mini-stat"><b style="color:var(--pl)">${nDone}</b><span>Selesai</span></div>
+        </div>
+      </div>
+
+      <div class="card col" style="gap:7px">
+        <div class="row" style="align-items:flex-start"><span style="font-size:16px">📍</span><div class="sp"><div>${esc(u.address || 'Alamat belum diatur')}</div>${u.lat != null ? `<div class="mu">Titik GMap: ${(+u.lat).toFixed(5)}, ${(+u.lng).toFixed(5)}</div>` : ''}</div></div>
+        <div class="row"><span>📱</span><span class="sp">${esc(u.phone || 'No. HP belum diisi')}</span></div>
+        <div class="row"><span>✉️</span><span class="sp">${esc(u.email || '-')}</span></div>
+        <div class="grid2" style="margin-top:4px">
+          <button class="sec sm" data-go="editprofil">✏️ Edit Profil</button>
+          <button class="blue sm" data-go="chat">💬 Chat Admin${S.unread ? ` (${S.unread})` : ''}</button>
+        </div>
+      </div>
+
+      <div class="section-hd"><h2>Riwayat Pesanan</h2></div>
+      <div class="tabs">
+        ${[['semua', 'Semua'], ['berjalan', 'Berjalan'], ['selesai', 'Selesai'], ['dibatalkan', 'Dibatalkan']].map(([k, lb]) =>
+          `<button class="${S.filter === k ? 'on' : ''}" data-act="filter" data-v="${k}">${lb}</button>`
+        ).join('')}
+      </div>
+      ${S.orders.filter(f).map(o => `<div class="card tap col" style="gap:6px" data-go="odetail" data-p='{"id":"${o.id}"}'>
+        <div class="row"><b class="sp">${o.id}</b><span class="pill ${stCls(o.status)}">${o.status}</span></div>
+        <div class="row"><div class="sp b" style="font-size:14px">${esc(o.product)} ×${o.qty}</div><b style="color:var(--pl)">${rp(o.total)}</b></div>
+        <div class="row"><span class="mu sp">${new Date(o.ts).toLocaleString('id-ID')}</span><span class="mu" style="font-size:11.5px">Lihat rincian →</span></div>
+      </div>`).join('') || '<div class="card c mu" style="padding:20px">Belum ada pesanan pada kategori ini.</div>'}
+
+      <button class="red-soft full" data-act="logout">${ICO.logout} Keluar (Logout)</button>
+      ${IS_APP ? `<button class="sec sm full" data-act="setserver">⚙️ Ganti Alamat Server (${esc(BASE)})</button>` : ''}
+      ${sponsor('sm')}
+    `
+  };
+};
+
+screens.odetail = () => {
+  const o = S.orders.find(x => x.id === S.params.id);
+  if (!o) return { title: 'Rincian Pesanan', backTo: isAdmin() ? 'order' : 'profil', html: '<div class="card c mu">Pesanan tidak ditemukan</div>' };
+  const steps = ['Menunggu Konfirmasi', 'Diproses', 'Siap Diambil / Diantar', 'Selesai'];
+  const idx = steps.indexOf(o.status);
+  return {
+    title: 'Rincian Pesanan',
+    sub: o.id,
+    backTo: isAdmin() ? 'order' : 'profil',
+    html: `
+      <div class="card col" style="gap:10px">
+        <div class="row"><b class="sp" style="font-size:16px">${o.id}</b><span class="pill ${stCls(o.status)}">${o.status}</span></div>
+        ${o.status === 'Dibatalkan'
+          ? '<div class="pill r" style="justify-content:center;padding:8px">Pesanan ini telah dibatalkan</div>'
+          : `<div class="timeline">${steps.map((s, i) => {
+              const cls = i < idx ? 'done' : i === idx ? 'cur' : '';
+              const short = ['Konfirmasi', 'Diproses', 'Siap/Antar', 'Selesai'][i];
+              return `<div class="t-step ${cls}"><div class="t-dot">${i < idx ? '✓' : i + 1}</div><div class="t-lbl">${short}</div></div>`;
+            }).join('')}</div>`}
+      </div>
+
+      <div class="card col" style="gap:6px">
+        <div class="b" style="font-size:15px">${esc(o.product)} ×${o.qty}</div>
+        <div class="mu">${o.delivery === 'ambil' ? '🏪 Ambil di Tempat Produksi KWT' : `🛵 Diantar (${o.distanceKm} km)`} • ${o.payment === 'qris' ? '📱 Non-Tunai / QRIS' : '💵 Tunai'}</div>
+        <div class="mu">📍 ${esc(o.address)}</div>
+        <div style="border-top:1px solid var(--bd);margin:4px 0"></div>
+        <div class="row"><span class="mu sp">Subtotal (${o.qty} × ${rp(o.unitPrice)})</span><span>${rp(o.subtotal)}</span></div>
+        <div class="row"><span class="mu sp">Ongkos Kirim</span><span>${rp(o.deliveryFee)}</span></div>
+        <div class="row b" style="font-size:16px"><span class="sp">Total Bayar</span><span style="color:var(--pl)">${rp(o.total)}</span></div>
+      </div>
+
+      ${o.payment === 'qris' && o.status === 'Menunggu Konfirmasi' ? `<div class="qris-box">
+        <div class="qris-head"><span class="qris-badge">QRIS</span><span style="font-size:12px;font-weight:700">KWT Sejahtera Cepaka</span></div>
+        ${qrisSvg()}
+        <div style="font-size:13px;font-weight:700">${rp(o.total)}</div>
+        <div style="font-size:11.5px;color:#475569">Scan QRIS menggunakan e-wallet/m-banking, lalu kirim bukti pembayaran via Chat Admin.</div>
+      </div>` : ''}
+
+      ${o.rating ? `<div class="card row"><span class="sp">Penilaian Anda</span><span class="stars">${'★'.repeat(o.rating)}</span></div>` : ''}
+
+      <div class="col">
+        ${isAdmin() ? '' : `<button class="blue full" data-act="chatorder" data-id="${o.id}">💬 Chat dengan Admin KWT</button>`}
+        ${!isAdmin() && o.status === 'Selesai' && !o.rating ? `<button class="full" data-go="rate" data-p='{"id":"${o.id}"}'>★ Beri Penilaian Pesanan</button>` : ''}
+        ${!isAdmin() ? `<button class="sec full" data-act="quickorder" data-id="${o.productId}">🔄 Pesan Lagi</button>` : ''}
+      </div>
+    `
+  };
+};
+
+screens.rate = () => {
+  const labels = ['', 'Sangat Kurang', 'Kurang', 'Cukup Baik', 'Bagus', 'Sangat Puas!'];
+  const tags = ['Produk segar!', 'Rasa enak & gurih', 'Pengantaran cepat', 'Kemasan rapi', 'Penjual ramah'];
+  return {
+    title: 'Beri Penilaian',
+    sub: S.params.id,
+    backTo: 'profil',
+    html: `<div class="card col c" style="gap:10px">
+      <div class="b" style="font-size:16px">Bagaimana pengalaman belanja Anda?</div>
+      <div class="star-picker" id="starrow">${[1, 2, 3, 4, 5].map(i => `<button type="button" class="${i <= S.rev ? 'lit' : ''}" data-act="star" data-v="${i}">★</button>`).join('')}</div>
+      <div class="pill" id="star-lbl" style="margin:0 auto">${labels[S.rev]}</div>
+      <div class="tabs" style="justify-content:center;flex-wrap:wrap">${tags.map(tg => `<button type="button" class="xs sec" data-act="addtag" data-v="${esc(tg)}">+ ${esc(tg)}</button>`).join('')}</div>
+      <textarea id="rv" rows="3" placeholder="Tulis ulasan Anda untuk membantu pembeli lain..."></textarea>
+      <button class="full" data-act="submitrate">Kirim Penilaian</button>
+    </div>`
+  };
+};
+
+screens.orderForm = () => {
+  const p = S.products.find(x => x.id === (S.params.id || S.products[0]?.id));
+  if (!p) return { title: 'Form Pemesanan', backTo: 'ekatalog', html: '<div class="card c mu">Produk belum tersedia</div>' };
+  const u = S.user;
+  const d = S.params.draft || {};
+  const delivery = d.delivery || 'ambil';
+  const qty = Math.min(p.stock || 1, Math.max(1, d.qty || 1));
+  const payment = d.payment || 'tunai';
+  const km = delivery === 'diantar' && u.lat != null ? hav(S.kwt.lat, S.kwt.lng, u.lat, u.lng) : 0;
+  const fee = delivery === 'ambil' ? 0 : fee_(km);
+  const total = p.price * qty + fee;
+
+  return {
+    title: 'Form Pemesanan',
+    backTo: 'ekatalog',
+    html: `
+      <div class="card col">
+        <label style="margin-top:0">Pilih Produk</label>
+        <select id="o-prod" data-act="orderchg">${S.products.map(x => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.name)} — ${rp(x.price)} (stok ${x.stock})</option>`).join('')}</select>
+        <div class="row" style="margin-top:6px">
+          <div class="sp"><div class="b">Jumlah (${esc(p.unit)})</div><div class="mu">${rp(p.price)} / ${esc(p.unit)}</div></div>
+          <div class="stepper">
+            <button type="button" data-act="oqty" data-v="-1">−</button>
+            <span class="val">${qty}</span>
+            <button type="button" data-act="oqty" data-v="1">+</button>
+          </div>
+          <input type="hidden" id="o-qty" value="${qty}">
+        </div>
+        <label>Nama Pemesan</label>
+        <input value="${esc(u.name)}" disabled>
+      </div>
+
+      <div class="card col">
+        <div class="b">Metode Pengambilan</div>
+        <div class="choice-grid">
+          <button type="button" class="choice ${delivery === 'ambil' ? 'on' : ''}" data-act="setdel" data-v="ambil">
+            <span class="c-ic">🏪</span><span class="c-t">Ambil di Tempat</span><span class="c-s">Gratis (Rp 0)</span>
+          </button>
+          <button type="button" class="choice ${delivery === 'diantar' ? 'on' : ''}" data-act="setdel" data-v="diantar">
+            <span class="c-ic">🛵</span><span class="c-t">Diantar</span><span class="c-s">Sesuai jarak GMap</span>
+          </button>
+        </div>
+        ${delivery === 'diantar' ? `
+          <div style="margin-top:6px;padding:10px;border-radius:12px;background:var(--bg2);border:1px solid var(--bd)">
+            <div class="row"><span class="b sp" style="font-size:13px">📍 Alamat Pengantaran</span><button type="button" class="xs sec" data-act="editaddr">Ubah</button></div>
+            <div class="mu" style="margin-top:3px;color:var(--tx2)">${esc(u.address || 'Alamat belum diisi')}</div>
+            ${u.lat != null
+              ? `<iframe class="map" style="margin-top:8px" src="https://maps.google.com/maps?q=${u.lat},${u.lng}&z=16&output=embed"></iframe>
+                 <div class="row" style="margin-top:6px"><span class="pill b">Jarak ±${km} km</span><span class="pill">Ongkir ${rp(fee)}</span></div>`
+              : '<div class="err" style="margin-top:6px">Titik lokasi GMap belum diatur.</div><button type="button" class="sm full" style="margin-top:6px" data-act="editaddr">📍 Atur Alamat &amp; Titik GMap Sekarang</button>'}
+          </div>
+          <div class="mu" style="font-size:11.5px">Tarif: 0–1 km Rp 2.000 • &gt;1–3 km Rp 5.000 • &gt;3–5 km Rp 8.000 • &gt;5 km +Rp 2.000/km</div>
+        ` : ''}
+      </div>
+
+      <div class="card col">
+        <div class="b">Metode Pembayaran</div>
+        <div class="choice-grid">
+          <button type="button" class="choice ${payment === 'tunai' ? 'on' : ''}" data-act="setpay" data-v="tunai">
+            <span class="c-ic">💵</span><span class="c-t">Tunai / COD</span><span class="c-s">Bayar saat terima</span>
+          </button>
+          <button type="button" class="choice ${payment === 'qris' ? 'on' : ''}" data-act="setpay" data-v="qris">
+            <span class="c-ic">📱</span><span class="c-t">Non-Tunai / QRIS</span><span class="c-s">Scan QR otomatis</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="card col" style="gap:6px">
+        <div class="row"><span class="mu sp">Subtotal</span><span>${rp(p.price * qty)}</span></div>
+        <div class="row"><span class="mu sp">Ongkos Kirim</span><span>${rp(fee)}</span></div>
+        <div class="row b" style="font-size:17px;padding-top:4px;border-top:1px solid var(--bd)"><span class="sp">Total</span><span style="color:var(--pl)">${rp(total)}</span></div>
+        <div class="err" id="oerr"></div>
+        <button class="full" data-act="submitorder">✓ Konfirmasi Pesanan</button>
+      </div>
+    `
+  };
+};
+
+screens.editprofil = () => {
+  const u = S.user;
+  return {
+    title: 'Edit Profil',
+    sub: 'Alamat otomatis tersinkron ke pemesanan',
+    backTo: 'profil',
+    html: `<div class="card col">
+      <div class="c" style="margin-bottom:4px">
+        <img class="av lg" id="ep-av" src="${u.avatar || defAv(u.name)}" alt=""><br>
+        <button type="button" class="sec sm" data-act="pickavatar" style="margin-top:8px">📷 Ganti Foto Profil</button>
+      </div>
+      <label>Username</label><input id="ep-un" value="${esc(u.username)}">
+      <label>Nama Lengkap</label><input id="ep-nm" value="${esc(u.name)}">
+      <label>No. HP / WhatsApp</label><input id="ep-ph" value="${esc(u.phone)}" placeholder="08xx-xxxx-xxxx">
+      <label>Email</label><input id="ep-em" type="email" value="${esc(u.email)}">
+      <label>Alamat Pemesanan</label><textarea id="ep-ad" rows="2" placeholder="Nama jalan, RT/RW, patokan rumah...">${esc(u.address)}</textarea>
+
+      <label>Titik Lokasi Google Maps</label>
+      <div class="tabs">
+        ${PRESET_LOCS.map((l, idx) => `<button type="button" class="xs sec" data-act="presetloc" data-i="${idx}">📍 ${esc(l.label)}</button>`).join('')}
+      </div>
+      <div class="row" style="margin-top:6px">
+        <input id="ep-lat" placeholder="Latitude" value="${u.lat ?? ''}">
+        <input id="ep-lng" placeholder="Longitude" value="${u.lng ?? ''}">
+      </div>
+      <button type="button" class="sec sm" data-act="mylocation">🎯 Deteksi Lokasi GPS Saya</button>
+      <input id="ep-link" placeholder="Atau tempel link / koordinat Google Maps" data-act="parselink">
+      <div id="ep-mapwrap">${u.lat != null ? `<iframe class="map" src="https://maps.google.com/maps?q=${u.lat},${u.lng}&z=16&output=embed"></iframe>` : ''}</div>
+      <div class="err" id="eperr"></div>
+      <button class="full" data-act="saveprofile">💾 Simpan Perubahan</button>
+    </div>`
+  };
+};
+
+// ---------------- UNIFIED LOGIN & SIGNUP ----------------
+screens.login = () => ({
+  noHeader: true,
+  fullBody: true,
+  html: `<div class="auth-wrap anim-in">
+    <div class="auth-card">
+      <img class="auth-logo" src="${LOGO}" alt="Logo KWT">
+      <h2 class="c" style="font-size:20px;font-weight:800">Masuk ke Akun</h2>
+      <div class="mu c">E-Katalog KWT Sejahtera • Dusun Cepaka</div>
+      <label>Username atau Email</label>
+      <input id="l-un" autocomplete="username" placeholder="Masukkan username / email">
+      <label>Password</label>
+      <div class="pw-wrap">
+        <input id="l-pw" type="password" autocomplete="current-password" placeholder="Masukkan password">
+        <button type="button" class="pw-eye" data-act="togglepw" data-for="l-pw" title="Tampilkan password">${ICO.eye}</button>
+      </div>
+      <div class="err" id="lerr"></div>
+      <button class="full" data-act="login">Masuk</button>
+      <div class="divider">atau</div>
+      <button type="button" class="google-btn full" data-act="google">
+        <svg width="18" height="18" viewBox="0 0 24 24"><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/></svg>
+        Lanjutkan dengan Google
+      </button>
+      <div class="c mu" style="margin-top:8px">Belum punya akun? <a href="#" data-go="signup"><b>Daftar di sini</b></a></div>
+      <div class="c mu"><a href="#" data-go="home">← Kembali ke Beranda (Tamu)</a>${IS_APP ? ' • <a href="#" data-act="setserver">⚙️ Ganti Server</a>' : ''}</div>
+    </div>
+    ${sponsor()}
+  </div>`,
+  after() {
+    document.getElementById('l-pw')?.addEventListener('keydown', e => { if (e.key === 'Enter') actions.login(); });
+  }
+});
+
+screens.signup = () => {
+  const s = S.signup;
+  return {
+    noHeader: true,
+    fullBody: true,
+    html: `<div class="auth-wrap anim-in">
+      <div class="auth-card">
+        <img class="auth-logo" src="${LOGO}" alt="Logo KWT" style="width:74px;height:74px">
+        <h2 class="c" style="font-size:19px;font-weight:800">Buat Akun Pelanggan</h2>
+        <button type="button" class="google-btn full" data-act="google" style="margin-top:6px">
+          <svg width="18" height="18" viewBox="0 0 24 24"><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/></svg>
+          Daftar Langsung dengan Google
+        </button>
+        <div class="divider">atau daftar manual</div>
+        <div class="grid2">
+          <div><label>Username</label><input id="s-un" placeholder="dewi.kwt"></div>
+          <div><label>No. WhatsApp</label><input id="s-ph" placeholder="08xx-xxxx"></div>
+        </div>
+        <label>Nama Lengkap</label><input id="s-nm" placeholder="Contoh: Ibu Siti Aminah">
+        <label>Email &amp; Verifikasi OTP</label>
+        <div class="row">
+          <input id="s-em" type="email" placeholder="nama@email.com" value="${esc(s.email || '')}" ${s.verified ? 'disabled' : ''}>
+          <button type="button" id="btn-sendotp" class="sm ${s.verified ? '' : 'blue'}" data-act="sendotp" ${s.cooldown > 0 || s.verified ? 'disabled' : ''}>
+            ${s.verified ? '✓ Aktif' : s.cooldown > 0 ? s.cooldown + 's' : 'Kirim OTP'}
+          </button>
+        </div>
+        ${s.otpSent && !s.verified ? `
+          ${s.delivery === 'email'
+            ? `<div class="otp-banner"><div>📩 Kode OTP telah dikirim ke <b>${esc(s.email)}</b>. Periksa kotak masuk atau folder spam.</div></div>`
+            : `<div class="otp-banner"><div>📩 Kode Verifikasi OTP: <b style="font-size:14px;color:var(--bll);letter-spacing:2px">${s.otpCode}</b></div><button type="button" class="xs sec" data-act="fillotp">Isi Otomatis</button></div>`}
+          <div class="row">
+            <input id="s-otp" maxlength="6" inputmode="numeric" placeholder="Masukkan 6 digit OTP" style="letter-spacing:4px;font-weight:700;text-align:center">
+            <button type="button" class="sm" data-act="verifyotp">Verifikasi</button>
+          </div>
+        ` : ''}
+        ${s.verified ? '<div class="pill" style="width:fit-content">✓ Email terverifikasi via OTP</div>' : ''}
+        <div class="grid2">
+          <div><label>Password</label><input id="s-pw" type="password" placeholder="Min. 6 karakter"></div>
+          <div><label>Ulangi Password</label><input id="s-pw2" type="password" placeholder="Ulangi"></div>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-weight:500;cursor:pointer;margin-top:8px">
+          <input type="checkbox" id="s-tos" style="width:18px;height:18px;accent-color:var(--p)">
+          <span>Saya menyetujui syarat &amp; ketentuan layanan E-Katalog KWT</span>
+        </label>
+        <div class="err" id="serr"></div>
+        <button class="full" data-act="signup">Daftar Akun</button>
+        <div class="c mu" style="margin-top:6px">Sudah punya akun? <a href="#" data-go="login"><b>Masuk</b></a> • <a href="#" data-go="home">Beranda</a></div>
+      </div>
+    </div>`
+  };
+};
+
+// ---------------- ADMIN SCREENS ----------------
+const STAT = ['Menunggu Konfirmasi', 'Diproses', 'Siap Diambil / Diantar', 'Selesai', 'Dibatalkan'];
+
+screens.dash = () => {
+  const d = S.dash || {};
+  const tot = Math.max(1, d.orders || 0);
+  const sumCash = Math.max(1, (d.masuk || 0) + (d.keluar || 0));
+  const inPct = Math.round(((d.masuk || 0) / sumCash) * 100);
+  return {
+    title: 'Dashboard Admin',
+    sub: 'Ringkasan realtime 1 server',
+    html: `
+      <div class="adm-grid">
+        <div class="stat"><div class="st-ic">${ICO.order}</div><span class="mu">Total Pesanan</span><b>${d.orders ?? 0}</b></div>
+        <div class="stat blue"><div class="st-ic">${ICO.chart}</div><span class="mu">Pesanan Hari Ini</span><b>${d.today ?? 0}</b></div>
+        <div class="stat gold"><div class="st-ic">${ICO.user}</div><span class="mu">Pelanggan</span><b>${d.customers ?? 0}</b></div>
+        <div class="stat"><div class="st-ic">${ICO.wallet}</div><span class="mu">Saldo Kas</span><b style="color:var(--pl)">${rp(d.saldo)}</b></div>
+      </div>
+
+      <div class="card col">
+        <div class="section-hd"><h2>Arus Kas Singkat</h2><button class="ghost xs" data-go="kas">Kelola Kas →</button></div>
+        <div class="row">
+          <div class="sp"><span class="mu">Pendapatan</span><div class="b" style="color:var(--pl)">${rp(d.masuk)}</div></div>
+          <div class="sp" style="text-align:right"><span class="mu">Pengeluaran</span><div class="b" style="color:var(--red)">${rp(d.keluar)}</div></div>
+        </div>
+        <div class="bar-track" style="height:10px;display:flex">
+          <div class="bar-fill" style="width:${inPct}%"></div>
+          <div class="bar-fill red" style="width:${100 - inPct}%"></div>
+        </div>
+      </div>
+
+      <div class="card col">
+        <div class="section-hd"><h2>Distribusi Status Pesanan</h2><button class="ghost xs" data-go="order">Kelola →</button></div>
+        ${STAT.map(st => {
+          const n = (d.byStatus || {})[st] || 0;
+          const pct = Math.round((n / tot) * 100);
+          const barCls = st === 'Dibatalkan' ? 'red' : st === 'Diproses' ? 'blue' : st === 'Menunggu Konfirmasi' ? 'gold' : '';
+          return `<div class="col" style="gap:4px">
+            <div class="row"><span class="sp" style="font-size:13px">${st}</span><b>${n}</b></div>
+            <div class="bar-track"><div class="bar-fill ${barCls}" style="width:${n ? Math.max(8, pct) : 0}%"></div></div>
+          </div>`;
+        }).join('')}
+      </div>
+
+      <div class="grid2">
+        <button class="sec" data-go="produk">📦 Kelola Produk</button>
+        <button class="blue" data-go="achats">💬 Inbox Chat${S.unread ? ` (${S.unread})` : ''}</button>
+      </div>
+
+      ${d.lowStock?.length ? `<div class="card" style="border-color:rgba(244,63,94,.35);background:var(--reds)">
+        <div class="b" style="color:var(--red)">⚠️ Peringatan Stok Menipis</div>
+        <div style="font-size:13px;margin-top:3px">${d.lowStock.map(esc).join(', ')}</div>
+      </div>` : ''}
+    `
+  };
+};
+
+function renderAdminProdCards() {
+  const q = S.adminProdSearch.trim().toLowerCase();
+  const list = S.products.filter(p => !q || p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q));
+  return list.map(p => {
+    const vis = catVisual(p.category);
+    return `<div class="card row" style="align-items:flex-start">
+      <div class="p-thumb ${vis.cls}" style="width:68px;height:68px;border-radius:12px;flex:none">
+        ${p.image ? `<img src="${p.image}" alt="">` : `<span style="font-size:28px">${vis.art}</span>`}
+      </div>
+      <div class="col sp" style="gap:4px">
+        <div class="row"><b class="sp">${esc(p.name)}</b><span class="pill ${p.stock <= 5 ? 'r' : ''}">Stok ${p.stock}</span></div>
+        <div class="mu">${esc(p.category)} • <b style="color:var(--pl)">${rp(p.price)}</b> / ${esc(p.unit)}</div>
+        <div>${stars(p.rating.avg, p.rating.count)}</div>
+        <div class="row" style="margin-top:4px;flex-wrap:wrap">
+          <button class="sec xs" data-act="adjstock" data-id="${p.id}" data-d="-1">− Stok</button>
+          <button class="sec xs" data-act="adjstock" data-id="${p.id}" data-d="1">+ Stok</button>
+          <button class="blue xs" data-act="pform" data-id="${p.id}">✏️ Edit</button>
+          <button class="red-soft xs" data-act="delprod" data-id="${p.id}">Hapus</button>
+        </div>
+      </div>
+    </div>`;
+  }).join('') || '<div class="card c mu">Produk tidak ditemukan.</div>';
+}
+function updateAdminProdList() {
+  const el = document.getElementById('adm-plist');
+  if (el) el.innerHTML = renderAdminProdCards();
+}
+
+screens.produk = () => ({
+  title: 'Kelola Produk',
+  sub: `${S.products.length} produk di katalog`,
+  html: `
+    <div class="row">
+      <div class="search-wrap sp">
+        ${ICO.search}
+        <input id="adm-psearch" value="${esc(S.adminProdSearch)}" placeholder="Cari produk...">
+      </div>
+      <button class="sm" data-act="pform" data-id="0">+ Produk</button>
+    </div>
+    <div class="col" id="adm-plist">${renderAdminProdCards()}</div>
+  `
+});
+
+const adminOrders = () => {
+  const cur = S.params.st || 'Semua';
+  const list = S.orders.filter(o => cur === 'Semua' || o.status === cur);
+  return {
+    title: 'Kelola Pesanan',
+    sub: `${S.orders.length} total pesanan`,
+    html: `
+      <div class="tabs">
+        ${['Semua', ...STAT].map(s => {
+          const n = s === 'Semua' ? S.orders.length : S.orders.filter(o => o.status === s).length;
+          return `<button class="${cur === s ? 'on' : ''}" data-act="ofilter" data-v="${s}">${s} <span class="cnt">${n}</span></button>`;
+        }).join('')}
+      </div>
+      ${list.map(o => {
+        const nextIdx = STAT.indexOf(o.status) + 1;
+        const nextSt = nextIdx > 0 && nextIdx <= 3 ? STAT[nextIdx] : null;
+        return `<div class="card col" style="gap:7px">
+          <div class="row"><b class="sp">${o.id} • ${esc(o.customer)}</b><span class="pill ${stCls(o.status)}">${o.status}</span></div>
+          <div class="row"><span class="sp">${esc(o.product)} ×${o.qty}</span><b style="color:var(--pl)">${rp(o.total)}</b></div>
+          <div class="mu">${o.delivery === 'ambil' ? '🏪 Ambil di tempat' : `🛵 Diantar (${o.distanceKm} km): ${esc(o.address)}`} • ${o.payment.toUpperCase()}</div>
+          ${o.lat != null ? `<a target="_blank" href="https://maps.google.com/?q=${o.lat},${o.lng}" style="font-size:12.5px">📍 Buka titik lokasi di Google Maps ↗</a>` : ''}
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <select class="sp" style="min-width:170px;padding:8px 10px" data-act="setstatus" data-id="${o.id}">
+              ${STAT.map(s => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}
+            </select>
+            ${nextSt ? `<button class="sm" data-act="nextstatus" data-id="${o.id}" data-st="${nextSt}">→ ${nextSt.split(' ')[0]}</button>` : ''}
+            <button class="blue sm" data-act="chatcust" data-id="${o.customerId}">💬 Chat</button>
+          </div>
+        </div>`;
+      }).join('') || '<div class="card c mu" style="padding:24px">Belum ada pesanan pada status ini.</div>'}
+    `
+  };
+};
+screens.order = () => isAdmin() ? adminOrders() : screens.orderForm();
+
+screens.kas = () => {
+  const tab = S.params.t || 'masuk';
+  const cats = tab === 'keluar'
+    ? ['Bibit & Pakan', 'Peralatan', 'Operasional', 'Transport', 'Lainnya']
+    : ['Penjualan', 'Donasi / Hibah', 'Iuran Anggota', 'Lainnya'];
+  if (!cats.includes(S.kasCat)) S.kasCat = cats[0];
+  const f = S.params.f || 'semua';
+  const list = S.cashflow.filter(c => f === 'semua' || c.type === f);
+
+  return {
+    title: 'Kelola Cashflow',
+    sub: 'Pendapatan & pengeluaran KWT',
+    html: `
+      <div class="adm-grid" style="grid-template-columns:repeat(3,1fr)">
+        <div class="stat"><span class="mu">Pendapatan</span><b style="color:var(--pl);font-size:16px">${rp(S.dash?.masuk)}</b></div>
+        <div class="stat red"><span class="mu">Pengeluaran</span><b style="color:var(--red);font-size:16px">${rp(S.dash?.keluar)}</b></div>
+        <div class="stat blue"><span class="mu">Saldo Bersih</span><b style="font-size:16px">${rp(S.dash?.saldo)}</b></div>
+      </div>
+
+      <div class="card col">
+        <div class="tabs">
+          <button class="${tab === 'masuk' ? 'on' : ''}" data-act="kastab" data-v="masuk">＋ Catat Pendapatan</button>
+          <button class="${tab === 'keluar' ? 'on' : ''}" data-act="kastab" data-v="keluar">－ Catat Pengeluaran</button>
+        </div>
+        <label style="margin-top:4px">Pilih Kategori</label>
+        <div class="tabs">
+          ${cats.map(c => `<button type="button" class="xs ${S.kasCat === c ? 'on' : ''}" data-act="kascat" data-v="${esc(c)}">${esc(c)}</button>`).join('')}
+        </div>
+        <div class="grid2">
+          <div><label>Nominal (Rp)</label><input id="k-amt" type="number" min="1" placeholder="50000"></div>
+          <div><label>Keterangan</label><input id="k-note" placeholder="Catatan singkat..."></div>
+        </div>
+        <button class="full ${tab === 'keluar' ? 'red' : ''}" data-act="addkas">Simpan ${tab === 'masuk' ? 'Pendapatan' : 'Pengeluaran'}</button>
+      </div>
+
+      <div class="tabs">
+        ${[['semua', 'Semua'], ['masuk', 'Pendapatan'], ['keluar', 'Pengeluaran']].map(([k, lb]) =>
+          `<button class="${f === k ? 'on' : ''}" data-act="kasfilter" data-v="${k}">${lb}</button>`
+        ).join('')}
+      </div>
+      ${list.map(c => `<div class="card row">
+        <div class="sp">
+          <div class="b">${esc(c.category)}</div>
+          <div class="mu">${c.date} • ${esc(c.note || '-')}</div>
+        </div>
+        <b style="color:${c.type === 'masuk' ? 'var(--pl)' : 'var(--red)'}">${c.type === 'masuk' ? '+' : '−'}${rp(c.amount)}</b>
+        <button class="red-soft xs" data-act="delkas" data-id="${c.id}">✕</button>
+      </div>`).join('') || '<div class="card c mu">Belum ada catatan arus kas.</div>'}
+    `
+  };
+};
+
+function monthly() {
+  const m = {};
+  S.cashflow.forEach(c => {
+    const k = c.date.slice(0, 7);
+    m[k] = m[k] || { k, i: 0, o: 0 };
+    if (c.type === 'masuk') m[k].i += c.amount; else m[k].o += c.amount;
+  });
+  return Object.values(m).sort((a, b) => b.k.localeCompare(a.k));
+}
+
+screens.rekap = () => {
+  const d = S.dash || {};
+  const mons = monthly();
+  const maxVal = Math.max(1, ...mons.flatMap(m => [m.i, m.o]));
+  return {
+    title: 'Rekap & Laporan',
+    sub: 'Siap cetak / simpan PDF',
+    html: `
+      <div class="card col">
+        <div class="b" style="font-size:15px">Rekap Pesanan Sederhana</div>
+        <table>
+          <tr><th>Status</th><th style="text-align:right">Jumlah</th></tr>
+          ${STAT.map(s => `<tr><td>${s}</td><td style="text-align:right"><b>${(d.byStatus || {})[s] || 0}</b></td></tr>`).join('')}
+          <tr><td><b>Total Pesanan</b></td><td style="text-align:right"><b style="color:var(--pl)">${d.orders || 0}</b></td></tr>
+        </table>
+      </div>
+
+      <div class="card col">
+        <div class="b" style="font-size:15px">Grafik Arus Kas Bulanan</div>
+        ${mons.length ? mons.map(m => `<div class="chart-row">
+          <b>${m.k}</b>
+          <div class="chart-bars">
+            <div class="bar-track"><div class="bar-fill" style="width:${Math.round((m.i / maxVal) * 100)}%"></div></div>
+            <div class="bar-track"><div class="bar-fill red" style="width:${Math.round((m.o / maxVal) * 100)}%"></div></div>
+          </div>
+          <div style="text-align:right;font-size:11.5px">
+            <div style="color:var(--pl)">+${rp(m.i)}</div>
+            <div style="color:var(--red)">−${rp(m.o)}</div>
+          </div>
+        </div>`).join('') : '<div class="mu">Belum ada data kas bulanan.</div>'}
+      </div>
+
+      <div class="card col">
+        <div class="b" style="font-size:15px">Tabel Arus Kas Bulanan</div>
+        <table>
+          <tr><th>Bulan</th><th>Masuk</th><th>Keluar</th><th>Saldo</th></tr>
+          ${mons.map(m => `<tr><td>${m.k}</td><td style="color:var(--pl)">${rp(m.i)}</td><td style="color:var(--red)">${rp(m.o)}</td><td><b>${rp(m.i - m.o)}</b></td></tr>`).join('') || '<tr><td colspan="4" class="c mu">Belum ada transaksi</td></tr>'}
+        </table>
+      </div>
+
+      <button class="full" onclick="window.print()">🖨️ Cetak / Simpan Laporan PDF</button>
+    `
+  };
+};
+
+// ---------------- CHAT & PRIVATE CALL ----------------
+const snippet = m => !m ? ''
+  : m.type === 'call' ? (m.call.result === 'answered' ? '📞 Panggilan diangkat' : '📵 Panggilan tidak diangkat')
+  : m.text ? esc(m.text)
+  : m.productRef ? `🛒 Konfirmasi: ${esc(m.productRef.product)}`
+  : '🖼️ Foto / Media';
+
+screens.achats = () => ({
+  title: 'Chat Pelanggan',
+  sub: 'Terisolasi per ID Pelanggan',
+  html: S.threads.length
+    ? `<div class="col">${S.threads.map(t => `<div class="thread-item" data-act="openthread" data-id="${t.customerId}">
+        ${avatar(t)}
+        <div class="sp" style="min-width:0">
+          <div class="row"><b class="sp" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.name)}</b><span class="mu" style="font-size:11px">${hm(t.last.ts)}</span></div>
+          <div class="mu" style="font-size:11px">${t.customerId}</div>
+          <div class="mu" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;color:${S.typingBy[t.customerId] === 'customer' ? 'var(--pl)' : 'var(--tx2)'}">
+            ${S.typingBy[t.customerId] === 'customer' ? 'Sedang membalas<span class="dots"><span>.</span><span>.</span><span>.</span><span>.</span><span>.</span></span>' : snippet(t.last)}
+          </div>
+        </div>
+        ${t.unread ? `<span class="badge tr">${t.unread}</span>` : ''}
+      </div>`).join('')}</div>`
+    : '<div class="card c col" style="padding:32px 18px"><div style="font-size:36px">💬</div><div class="b">Belum ada pesan masuk</div><div class="mu">Klik pesan pelanggan yang masuk di sini untuk mulai membalas atau menelepon.</div></div>'
+});
+
+screens.achat = () => chatScreen(true);
+screens.chat = () => chatScreen(false);
+
+async function openChat(cid, soft) {
+  const r = await api('/chat?customerId=' + (cid || ''));
+  S.chat = r;
+  await api('/chat/read', 'POST', { customerId: r.customerId }).catch(() => 0);
+  await loadChatSummary();
+  if (soft) renderChatBody();
+}
+
+function chatScreen(admin) {
+  const c = S.chat;
+  if (!c) return { html: '<div class="c mu" style="padding:30px">Memuat percakapan...</div>' };
+  const peer = admin ? c.customer : { name: 'Admin KWT Sejahtera', avatar: LOGO };
+  const myOrders = !admin ? S.orders : [];
+  return {
+    noHeader: true,
+    fullBody: true,
+    html: `
+      <header class="top">
+        <button class="sec icon-btn" data-go="${admin ? 'achats' : 'profil'}">${ICO.back}</button>
+        <img class="av" src="${peer.avatar || defAv(peer.name)}" style="width:38px;height:38px" alt="">
+        <h1>${esc(peer.name)}<small>${admin ? `ID: ${c.customerId} • Privat` : '<span class="live-dot"></span>Online • Dusun Cepaka'}</small></h1>
+        <button class="sec icon-btn" data-act="startcall" title="Telepon Privat" style="color:var(--pl)">${ICO.phone}</button>
+      </header>
+      <div class="chat" id="chatbox"></div>
+      <div class="typing" id="typing"></div>
+      ${S.chatRef ? `<div class="compose sub">
+        <span class="pcard sp" style="margin:0">🛒 Konfirmasi barang: <b>${esc(S.chatRef.product)}</b> ×${S.chatRef.qty} (${S.chatRef.orderId})</span>
+        <button class="sec xs" data-act="rmref">✕</button>
+      </div>` : (!admin && myOrders.length ? `<div class="compose sub">
+        <select id="refsel" style="padding:7px 11px;font-size:12.5px">
+          <option value="">🛒 Lampirkan konfirmasi barang yang dibeli...</option>
+          ${myOrders.map(o => `<option value="${o.id}">${o.id} — ${esc(o.product)} ×${o.qty}</option>`).join('')}
+        </select>
+      </div>` : '')}
+      <div class="compose">
+        <button type="button" class="plus" data-act="attach" title="Kamera / Media">+</button>
+        <input id="chat-input" placeholder="Tulis pesan..." autocomplete="off">
+        <button type="button" class="blue icon-btn" data-act="sendchat" title="Kirim">${ICO.send}</button>
+      </div>
+    `,
+    after() {
+      renderChatBody();
+      updateTyping();
+      const rs = document.getElementById('refsel');
+      if (rs) rs.onchange = () => {
+        const o = S.orders.find(x => x.id === rs.value);
+        if (o) { S.chatRef = { orderId: o.id, product: o.product, qty: o.qty }; chatScreenRefresh(); }
+      };
+      const i = document.getElementById('chat-input');
+      if (i) i.onkeydown = ev => { if (ev.key === 'Enter') actions.sendchat(); };
+    }
+  };
+}
+
+function chatScreenRefresh() {
+  const val = document.getElementById('chat-input')?.value;
+  render();
+  const i = document.getElementById('chat-input');
+  if (i) { i.value = val || ''; i.focus(); }
+}
+
+function renderChatBody() {
+  const box = document.getElementById('chatbox');
+  if (!box || !S.chat) return;
+  const me = isAdmin() ? 'admin' : 'customer';
+  let last = '', h = '';
+  for (const m of S.chat.messages) {
+    const d = day(m.ts);
+    if (d !== last) { h += `<div class="day">${d}</div>`; last = d; }
+    if (m.type === 'call') {
+      const dur = `${Math.floor(m.call.duration / 60)}:${String(m.call.duration % 60).padStart(2, '0')}`;
+      const txt = m.call.result === 'answered' ? `📞 Panggilan diangkat • ${dur}` : m.call.result === 'rejected' ? '📵 Panggilan ditolak' : '📵 Panggilan tidak diangkat';
+      h += `<div class="call-log">${txt} • ${hm(m.ts)}</div>`;
+      continue;
+    }
+    const mine = m.from === me;
+    const read = mine && (me === 'admin' ? m.readByCustomer : m.readByAdmin);
+    h += `<div class="bub ${mine ? 'me' : 'you'}">
+      ${m.productRef ? `<div class="pcard">🛒 <b>Konfirmasi Barang</b><br>${esc(m.productRef.product)} ×${m.productRef.qty} • ${esc(m.productRef.orderId)}</div>` : ''}
+      ${m.media ? `<img class="m" src="${m.media}" alt="Lampiran">` : ''}
+      ${esc(m.text)}
+      <div class="meta"><span>${hm(m.ts)}</span>${mine ? `<span class="tick ${read ? 'rd' : ''}">✓✓</span>` : ''}</div>
+    </div>`;
+  }
+  box.innerHTML = h || '<div class="day">Mulai percakapan privat dengan KWT Sejahtera</div>';
+  box.scrollTop = box.scrollHeight;
+}
+
+function updateTyping() {
+  const t = document.getElementById('typing');
+  if (!t) return;
+  t.innerHTML = S.typing
+    ? `<span class="typing-pill">Sedang membalas<span class="dots"><span>.</span><span>.</span><span>.</span><span>.</span><span>.</span></span></span>`
+    : '';
+}
+
+let typingTimer, typingOn = false;
+function sendTyping(on) {
+  if (!S.chat) return;
+  clearTimeout(typingTimer);
+  if (on !== typingOn) {
+    typingOn = on;
+    api('/typing', 'POST', { customerId: S.chat.customerId, typing: on }).catch(() => 0);
+  }
+  if (on) typingTimer = setTimeout(() => {
+    typingOn = false;
+    api('/typing', 'POST', { customerId: S.chat.customerId, typing: false }).catch(() => 0);
+  }, 2800);
+}
+
+async function sendMsg(extra = {}) {
+  const i = document.getElementById('chat-input');
+  const text = i ? i.value.trim() : '';
+  if (!text && !extra.media && !S.chatRef) return;
+  const hadRef = !!S.chatRef;
+  await api('/chat', 'POST', { customerId: S.chat.customerId, text, productRef: S.chatRef, ...extra });
+  S.chatRef = null;
+  if (i) i.value = '';
+  typingOn = false;
+  await openChat(S.chat.customerId, true);
+  if (hadRef) chatScreenRefresh();
+  else i?.focus();
+}
+
+// ---------------- TELEPON (WebRTC + Signaling Privat) ----------------
+let pc, localStream, callTimer, callSecs = 0, remoteAudio;
+function onCallEvent(d) {
+  if (d.action === 'incoming') {
+    S.call = { cid: d.customerId, role: 'callee', state: 'ringing', peer: isAdmin() ? d.customer : { name: 'Admin KWT', avatar: LOGO } };
+    drawCall();
+  } else if (d.action === 'answered') {
+    if (S.call) { S.call.state = 'active'; startTimer(); drawCall(); if (S.call.role === 'caller') startRTC(true); }
+  } else if (d.action === 'signal') handleSignal(d.signal);
+  else if (d.action === 'ended') endCallUI();
+}
+async function startRTC(offerer) {
+  try { localStream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch { toast('Mikrofon butuh izin/HTTPS — panggilan tetap berjalan'); }
+  pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+  localStream && localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+  pc.ontrack = e => { remoteAudio = remoteAudio || new Audio(); remoteAudio.srcObject = e.streams[0]; remoteAudio.play().catch(() => 0); };
+  pc.onicecandidate = e => e.candidate && api('/call/signal', 'POST', { customerId: S.call.cid, signal: { ice: e.candidate } }).catch(() => 0);
+  if (offerer) {
+    const o = await pc.createOffer({ offerToReceiveAudio: true });
+    await pc.setLocalDescription(o);
+    api('/call/signal', 'POST', { customerId: S.call.cid, signal: { sdp: pc.localDescription } });
+  }
+}
+async function handleSignal(sig) {
+  if (!S.call) return;
+  if (!pc) await startRTC(false);
+  if (sig.sdp) {
+    await pc.setRemoteDescription(sig.sdp);
+    if (sig.sdp.type === 'offer') {
+      const a = await pc.createAnswer();
+      await pc.setLocalDescription(a);
+      api('/call/signal', 'POST', { customerId: S.call.cid, signal: { sdp: pc.localDescription } });
+    }
+  } else if (sig.ice) pc.addIceCandidate(sig.ice).catch(() => 0);
+}
+function startTimer() {
+  callSecs = 0; clearInterval(callTimer);
+  callTimer = setInterval(() => {
+    callSecs++;
+    const t = document.getElementById('ctime');
+    if (t) t.textContent = fmtT(callSecs);
+  }, 1000);
+}
+const fmtT = s => String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+function drawCall() {
+  const L = document.getElementById('call-layer'), c = S.call;
+  if (!c) { L.innerHTML = ''; return; }
+  const peer = c.peer || {};
+  const incoming = c.role === 'callee' && c.state === 'ringing';
+  L.innerHTML = `
+    <div class="c">
+      <div class="pill" style="margin-bottom:10px">🔒 Jalur Privat • ${esc(c.cid)}</div>
+      <div class="callav"><i></i><i></i><i></i><img src="${peer.avatar || defAv(peer.name)}" alt=""></div>
+      <div class="b" style="font-size:22px">${esc(peer.name || 'Pelanggan')}</div>
+      <div style="opacity:.85;margin-top:6px;font-size:15px" id="ctime">${c.state === 'active' ? fmtT(callSecs) : incoming ? 'Panggilan suara masuk...' : 'Memanggil...'}</div>
+    </div>
+    ${c.state === 'active' ? `<div class="cbtns">
+      <div class="cbtn-col"><button class="cb plain" data-act="mute">🎙️</button><span>Bisukan</span></div>
+      <div class="cbtn-col"><button class="cb plain" data-act="speaker">🔊</button><span>Speaker</span></div>
+    </div>` : '<div></div>'}
+    <div class="cbtns">
+      ${incoming
+        ? `<div class="cbtn-col"><button class="cb rej" data-act="callreject">📵</button><span>Tolak</span></div>
+           <div class="cbtn-col"><button class="cb acc" data-act="callanswer">📞</button><span>Angkat</span></div>`
+        : `<div class="cbtn-col"><button class="cb rej" data-act="callend">📵</button><span>Akhiri</span></div>`}
+    </div>
+  `;
+}
+function endCallUI() {
+  clearInterval(callTimer);
+  localStream && localStream.getTracks().forEach(t => t.stop());
+  localStream = null;
+  pc && pc.close(); pc = null;
+  S.call = null;
+  drawCall();
+  if (S.chat) openChat(S.chat.customerId, true).catch(() => 0);
+  loadChatSummary().then(softRender);
+}
+
+// ---------------- INTERACTIVE MODALS ----------------
+function openModal(html) {
+  const root = document.getElementById('modal-root');
+  root.innerHTML = `<div class="modal" id="active-modal"><div class="modal-box">${html}</div></div>`;
+  root.querySelector('#active-modal').addEventListener('click', e => {
+    if (e.target.id === 'active-modal') closeModal();
+  });
+}
+function closeModal() {
+  const root = document.getElementById('modal-root');
+  if (root) root.innerHTML = '';
+}
+
+async function openGoogleModal() {
+  // Segarkan konfigurasi agar perubahan .env langsung terbaca tanpa perlu muat ulang halaman
+  try {
+    const cfg = await api('/config');
+    S.googleClientId = cfg.googleClientId || '';
+  } catch {}
+
+  if (!S.googleClientId) {
+    openModal(`
+      <div class="col" style="gap:10px">
+        <div class="row"><b class="sp" style="font-size:16px">Aktifkan Login Akun Google Asli</b><button class="ghost xs" id="gm-x">✕</button></div>
+        <div class="mu" style="color:var(--tx2)">Agar popup langsung menampilkan <b>akun Google yang sedang login di browser/HP Anda</b>, masukkan <b>Google OAuth Client ID</b> pada file <code>.env</code> di folder proyek:</div>
+        <div class="card col" style="gap:6px;background:var(--bg2);font-size:12.5px">
+          <div><b>1.</b> Buka <a href="https://console.cloud.google.com/apis/credentials" target="_blank">Google Cloud Console → Credentials ↗</a></div>
+          <div><b>2.</b> Buat <b>OAuth Client ID → Web application</b>, lalu tambahkan Authorized JavaScript origin: <code>${esc(location.origin)}</code></div>
+          <div><b>3.</b> Salin Client ID (<code>xxx.apps.googleusercontent.com</code>) lalu tempel ke file <code>.env</code> pada baris <code>GOOGLE_CLIENT_ID=...</code></div>
+        </div>
+        <button class="full" id="gm-ok">Saya Mengerti</button>
+      </div>
+    `);
+    document.getElementById('gm-x').onclick = document.getElementById('gm-ok').onclick = closeModal;
+    return;
+  }
+
+  if (!window.google?.accounts?.oauth2) {
+    toast('Memuat layanan Google Sign-In, coba klik sekali lagi...');
+    return;
+  }
+
+  const client = google.accounts.oauth2.initTokenClient({
+    client_id: S.googleClientId,
+    scope: 'openid email profile',
+    prompt: 'select_account',
+    callback: async resp => {
+      if (resp.error || !resp.access_token) {
+        toast('Login Google dibatalkan');
+        return;
+      }
+      try {
+        const r = await api('/google', 'POST', { accessToken: resp.access_token });
+        S.token = r.token; S.user = r.user;
+        localStorage.setItem('token', r.token);
+        toast(`Masuk sebagai ${r.user.name}`);
+        await afterAuth();
+      } catch (e) {
+        toast(e.message);
+      }
+    }
+  });
+  client.requestAccessToken();
+}
+
+// ---------------- ACTIONS ----------------
+const v = id => document.getElementById(id)?.value ?? '';
+
+function keepSignup() {
+  const keep = ['s-un', 's-nm', 's-ph', 's-em', 's-pw', 's-pw2'].map(i => [i, v(i)]);
+  render();
+  keep.forEach(([i, x]) => { const el = document.getElementById(i); if (el && x) el.value = x; });
+  if (S.signup.email) { const e = document.getElementById('s-em'); if (e) e.value = S.signup.email; }
+}
+
+const actions = {
+  logout: () => doLogout(),
+  setserver: () => renderServerSetup(),
+  cat: t => { S.catFilter = t.dataset.v; render(); },
+  sort: t => { S.sort = t.dataset.v; render(); },
+  clrsearch: () => { S.search = ''; render(); },
+  filter: t => { S.filter = t.dataset.v; render(); },
+  ofilter: t => { S.params.st = t.dataset.v; render(); },
+  kastab: t => { S.params.t = t.dataset.v; S.kasCat = ''; render(); },
+  kascat: t => { S.kasCat = t.dataset.v; render(); },
+  kasfilter: t => { S.params.f = t.dataset.v; render(); },
+  togglepw: t => {
+    const i = document.getElementById(t.dataset.for);
+    if (!i) return;
+    const show = i.type === 'password';
+    i.type = show ? 'text' : 'password';
+    t.innerHTML = show ? ICO.eyeOff : ICO.eye;
+  },
+  copyid: () => {
+    navigator.clipboard?.writeText(S.user.id).catch(() => 0);
+    toast(`ID Pelanggan ${S.user.id} disalin`);
+  },
+  dq: t => {
+    const p = S.products.find(x => x.id === S.params.id);
+    if (!p) return;
+    S.detailQty = Math.min(p.stock || 1, Math.max(1, S.detailQty + (+t.dataset.v)));
+    const el = document.getElementById('dq-val'), tot = document.getElementById('dq-tot');
+    if (el) el.textContent = S.detailQty;
+    if (tot) tot.textContent = rp(p.price * S.detailQty);
+  },
+  orderdetail: t => {
+    if (!S.user) { toast('Masuk atau buat akun untuk memesan'); return go('signup'); }
+    if (isAdmin()) return;
+    go('order', { id: +t.dataset.id, draft: { delivery: 'ambil', qty: S.detailQty, payment: 'tunai' } });
+  },
+  quickorder: t => {
+    if (!S.user) { toast('Masuk atau buat akun untuk memesan'); return go('signup'); }
+    if (isAdmin()) return;
+    go('order', { id: +t.dataset.id, draft: { delivery: 'ambil', qty: 1, payment: 'tunai' } });
+  },
+  orderchg: () => {
+    const d = { ...(S.params.draft || {}), qty: Math.max(1, +v('o-qty') || 1) };
+    go('order', { id: +v('o-prod'), draft: d });
+  },
+  oqty: t => {
+    const p = S.products.find(x => x.id === (S.params.id || S.products[0]?.id));
+    const d = { ...(S.params.draft || {}) };
+    d.qty = Math.min(p?.stock || 99, Math.max(1, (d.qty || 1) + (+t.dataset.v)));
+    go('order', { id: p.id, draft: d });
+  },
+  setdel: t => {
+    const d = { ...(S.params.draft || {}), delivery: t.dataset.v };
+    go('order', { id: S.params.id || S.products[0]?.id, draft: d });
+  },
+  setpay: t => {
+    const d = { ...(S.params.draft || {}), payment: t.dataset.v };
+    go('order', { id: S.params.id || S.products[0]?.id, draft: d });
+  },
+  editaddr: () => {
+    S.returnOrder = { id: S.params.id || S.products[0]?.id, draft: { ...(S.params.draft || {}), delivery: 'diantar' } };
+    go('editprofil');
+  },
+  async submitorder() {
+    const u = S.user;
+    const d = S.params.draft || {};
+    const delivery = d.delivery || 'ambil';
+    const payment = d.payment || 'tunai';
+    if (delivery === 'diantar' && (u.lat == null || !u.address)) {
+      document.getElementById('oerr').textContent = 'Isi alamat & titik lokasi GMap di Edit Profil terlebih dahulu';
+      return;
+    }
+    const r = await api('/orders', 'POST', {
+      productId: +v('o-prod'), qty: +v('o-qty'), delivery, payment,
+      address: u.address, lat: u.lat, lng: u.lng
+    });
+    S.orders.unshift(r.order);
+    toast('Pesanan berhasil dibuat!');
+    go('odetail', { id: r.order.id });
+  },
+  async chatorder(t) {
+    const o = S.orders.find(x => x.id === t.dataset.id);
+    S.chatRef = { orderId: o.id, product: o.product, qty: o.qty };
+    await openChat(S.user.id);
+    go('chat');
+  },
+  async chatcust(t) { await openChat(t.dataset.id); go('achat'); },
+  async openthread(t) { await openChat(t.dataset.id); go('achat'); },
+  star: t => {
+    const labels = ['', 'Sangat Kurang', 'Kurang', 'Cukup Baik', 'Bagus', 'Sangat Puas!'];
+    S.rev = +t.dataset.v;
+    document.querySelectorAll('#starrow button').forEach((b, i) => b.classList.toggle('lit', i < S.rev));
+    const lbl = document.getElementById('star-lbl');
+    if (lbl) lbl.textContent = labels[S.rev];
+  },
+  addtag: t => {
+    const rv = document.getElementById('rv');
+    if (!rv) return;
+    rv.value = rv.value ? `${rv.value.trim()}, ${t.dataset.v}` : t.dataset.v;
+  },
+  async submitrate() {
+    await api(`/orders/${S.params.id}/rate`, 'POST', { stars: S.rev, review: v('rv') });
+    await loadAll();
+    toast('Terima kasih atas penilaian Anda!');
+    go('profil');
+  },
+  async login() {
+    try {
+      const r = await api('/login', 'POST', { username: v('l-un'), password: v('l-pw') });
+      S.token = r.token; S.user = r.user;
+      localStorage.setItem('token', r.token);
+      toast(`Selamat datang, ${r.user.name}`);
+      await afterAuth();
+    } catch (e) { document.getElementById('lerr').textContent = e.message; }
+  },
+  google: () => openGoogleModal(),
+  async sendotp() {
+    const email = v('s-em');
+    const r = await api('/otp/send', 'POST', { email });
+    Object.assign(S.signup, { otpSent: true, otpCode: r.code || '', delivery: r.delivery || 'instant', email, cooldown: 60 });
+    keepSignup();
+    toast(r.delivery === 'email' ? 'Kode OTP dikirim ke email Anda' : 'Kode OTP siap diverifikasi');
+    clearInterval(S.cdT);
+    S.cdT = setInterval(() => {
+      S.signup.cooldown--;
+      const btn = document.getElementById('btn-sendotp');
+      if (S.signup.cooldown <= 0) {
+        clearInterval(S.cdT);
+        if (btn && !S.signup.verified) { btn.disabled = false; btn.textContent = 'Kirim OTP'; }
+      } else if (btn && !S.signup.verified) {
+        btn.disabled = true; btn.textContent = S.signup.cooldown + 's';
+      }
+    }, 1000);
+  },
+  fillotp: () => {
+    const el = document.getElementById('s-otp');
+    if (el && S.signup.otpCode) { el.value = S.signup.otpCode; toast('Kode OTP terisi'); }
+  },
+  async verifyotp() {
+    await api('/otp/verify', 'POST', { email: S.signup.email, code: v('s-otp') });
+    S.signup.verified = true;
+    toast('Email berhasil diverifikasi!');
+    keepSignup();
+  },
+  async signup() {
+    const er = document.getElementById('serr');
+    try {
+      if (!S.signup.verified) throw new Error('Verifikasi email dengan OTP terlebih dahulu');
+      if (v('s-pw') !== v('s-pw2')) throw new Error('Konfirmasi password tidak cocok');
+      if (!document.getElementById('s-tos').checked) throw new Error('Centang persetujuan syarat & ketentuan');
+      const r = await api('/signup', 'POST', {
+        username: v('s-un'), name: v('s-nm'), phone: v('s-ph'), email: S.signup.email, password: v('s-pw')
+      });
+      S.token = r.token; S.user = r.user;
+      localStorage.setItem('token', r.token);
+      S.signup = { otpSent: false, verified: false, otpCode: '', delivery: '', cooldown: 0, email: '' };
+      toast('Akun berhasil dibuat!');
+      await afterAuth();
+    } catch (e) { er.textContent = e.message; }
+  },
+  async pickavatar() {
+    const d = await pickFile();
+    if (d) { S.user.avatar = d; document.getElementById('ep-av').src = d; toast('Foto dipilih — tekan Simpan'); }
+  },
+  presetloc: t => {
+    const l = PRESET_LOCS[+t.dataset.i];
+    if (!l) return;
+    document.getElementById('ep-ad').value = l.addr;
+    document.getElementById('ep-lat').value = l.lat;
+    document.getElementById('ep-lng').value = l.lng;
+    document.getElementById('ep-mapwrap').innerHTML = `<iframe class="map" src="https://maps.google.com/maps?q=${l.lat},${l.lng}&z=16&output=embed"></iframe>`;
+    toast('Titik lokasi terpilih');
+  },
+  mylocation: () => navigator.geolocation
+    ? navigator.geolocation.getCurrentPosition(p => {
+        const lat = p.coords.latitude.toFixed(6), lng = p.coords.longitude.toFixed(6);
+        document.getElementById('ep-lat').value = lat;
+        document.getElementById('ep-lng').value = lng;
+        document.getElementById('ep-mapwrap').innerHTML = `<iframe class="map" src="https://maps.google.com/maps?q=${lat},${lng}&z=16&output=embed"></iframe>`;
+        toast('Lokasi GPS berhasil dideteksi');
+      }, () => toast('Izin lokasi ditolak — gunakan preset atau tempel link GMap'))
+    : toast('GPS tidak didukung browser'),
+  parselink: t => {
+    const m = t.value.match(/(-?\d+\.\d+),\s*(-?\d+\.\d+)/);
+    if (m) {
+      document.getElementById('ep-lat').value = m[1];
+      document.getElementById('ep-lng').value = m[2];
+      document.getElementById('ep-mapwrap').innerHTML = `<iframe class="map" src="https://maps.google.com/maps?q=${m[1]},${m[2]}&z=16&output=embed"></iframe>`;
+      toast('Koordinat Google Maps terbaca');
+    }
+  },
+  async saveprofile() {
+    const lat = v('ep-lat'), lng = v('ep-lng');
+    const r = await api('/me', 'PUT', {
+      username: v('ep-un'), name: v('ep-nm'), phone: v('ep-ph'), email: v('ep-em'),
+      address: v('ep-ad'), lat: lat === '' ? null : +lat, lng: lng === '' ? null : +lng, avatar: S.user.avatar
+    });
+    S.user = r.user;
+    toast('Profil disimpan & alamat terintegrasi ke pemesanan');
+    if (S.returnOrder) {
+      const ret = S.returnOrder;
+      S.returnOrder = null;
+      go('order', ret);
+    } else go('profil');
+  },
+  attach() {
+    S.attachOpen = !S.attachOpen;
+    document.querySelector('.attach')?.remove();
+    const btn = document.querySelector('.compose .plus');
+    btn?.classList.toggle('open', S.attachOpen);
+    if (S.attachOpen) {
+      document.querySelector('.compose:last-child').insertAdjacentHTML('beforeend',
+        `<div class="attach">
+          <button type="button" data-act="cam">📷 Ambil Foto Kamera</button>
+          <button type="button" data-act="media">🖼️ Upload Media / Galeri</button>
+        </div>`
+      );
+    }
+  },
+  async cam() { S.attachOpen = false; const d = await pickFile(true); if (d) await sendMsg({ media: d }); },
+  async media() { S.attachOpen = false; const d = await pickFile(false); if (d) await sendMsg({ media: d }); },
+  sendchat: () => sendMsg(),
+  rmref: () => { S.chatRef = null; chatScreenRefresh(); },
+  async startcall() {
+    const cid = S.chat.customerId;
+    await api('/call/start', 'POST', { customerId: cid });
+    S.call = { cid, role: 'caller', state: 'ringing', peer: isAdmin() ? S.chat.customer : { name: 'Admin KWT', avatar: LOGO } };
+    drawCall();
+  },
+  async callanswer() { S.call.state = 'active'; await api('/call/answer', 'POST', { customerId: S.call.cid }); startTimer(); drawCall(); },
+  async callreject() { await api('/call/end', 'POST', { customerId: S.call.cid, reject: true }); },
+  async callend() { await api('/call/end', 'POST', { customerId: S.call.cid }); },
+  mute: t => { localStream?.getAudioTracks().forEach(a => a.enabled = !a.enabled); t.classList.toggle('on'); },
+  speaker: t => t.classList.toggle('on'),
+
+  // Admin actions
+  async setstatus(t) {
+    await api(`/orders/${t.dataset.id}/status`, 'PUT', { status: t.value });
+    toast(`Status diubah ke ${t.value}`);
+    await loadAll(); render();
+  },
+  async nextstatus(t) {
+    await api(`/orders/${t.dataset.id}/status`, 'PUT', { status: t.dataset.st });
+    toast(`Pesanan → ${t.dataset.st}`);
+    await loadAll(); render();
+  },
+  async adjstock(t) {
+    const p = S.products.find(x => x.id === +t.dataset.id);
+    if (!p) return;
+    const ns = Math.max(0, p.stock + (+t.dataset.d));
+    await api('/products/' + p.id, 'PUT', { stock: ns });
+    await loadAll(); render();
+    toast(`Stok ${p.name}: ${ns}`);
+  },
+  async addkas() {
+    const amt = +v('k-amt');
+    if (!(amt > 0)) return toast('Masukkan nominal lebih dari Rp 0');
+    await api('/cashflow', 'POST', { type: S.params.t || 'masuk', category: S.kasCat || 'Lainnya', amount: amt, note: v('k-note') });
+    toast('Catatan kas tersimpan');
+    await loadAll(); render();
+  },
+  async delkas(t) {
+    await api('/cashflow/' + t.dataset.id, 'DELETE');
+    toast('Catatan kas dihapus');
+    await loadAll(); render();
+  },
+  async delprod(t) {
+    const p = S.products.find(x => x.id === +t.dataset.id);
+    openModal(`<div class="col c" style="gap:10px">
+      <div style="font-size:34px">🗑️</div>
+      <div class="b" style="font-size:16px">Hapus "${esc(p?.name)}"?</div>
+      <div class="mu">Produk akan dihapus dari E-Katalog.</div>
+      <div class="grid2"><button class="sec" id="dp-x">Batal</button><button class="red" id="dp-ok">Ya, Hapus</button></div>
+    </div>`);
+    document.getElementById('dp-x').onclick = closeModal;
+    document.getElementById('dp-ok').onclick = async () => {
+      closeModal();
+      await api('/products/' + t.dataset.id, 'DELETE');
+      toast('Produk dihapus');
+      await loadAll(); render();
+    };
+  },
+  pform(t) {
+    const p = S.products.find(x => x.id === +t.dataset.id) || { name: '', category: 'Olahan', price: '', stock: '', unit: 'bungkus', desc: '', image: '' };
+    S.editImg = p.image;
+    openModal(`
+      <div class="col" style="gap:6px">
+        <div class="row"><b class="sp" style="font-size:16px">${p.id ? 'Edit Produk' : 'Tambah Produk Baru'}</b><button class="ghost xs" id="p-x">✕</button></div>
+        <div class="row">
+          <div class="p-thumb" id="p-prev" style="width:64px;height:64px;border-radius:12px;flex:none">${p.image ? `<img src="${p.image}">` : '<span style="font-size:26px">🌿</span>'}</div>
+          <button type="button" class="sec sm" id="p-img">📷 Pilih Foto Produk</button>
+        </div>
+        <label>Nama Produk</label><input id="p-nm" value="${esc(p.name)}" placeholder="Contoh: Keripik Bayam KWT">
+        <label>Kategori</label><input id="p-ct" value="${esc(p.category)}" placeholder="Olahan / Sayur Segar / Bibit">
+        <div class="grid2">
+          <div><label>Harga (Rp)</label><input id="p-pr" type="number" value="${p.price}"></div>
+          <div><label>Stok</label><input id="p-st" type="number" value="${p.stock}"></div>
+        </div>
+        <label>Satuan</label><input id="p-un" value="${esc(p.unit)}" placeholder="bungkus / ikat / toples">
+        <label>Deskripsi</label><textarea id="p-ds" rows="2">${esc(p.desc)}</textarea>
+        <div class="grid2" style="margin-top:8px">
+          <button type="button" class="sec" id="p-c">Batal</button>
+          <button type="button" id="p-ok">💾 Simpan</button>
+        </div>
+      </div>
+    `);
+    document.getElementById('p-x').onclick = document.getElementById('p-c').onclick = closeModal;
+    document.getElementById('p-img').onclick = async () => {
+      const d = await pickFile();
+      if (d) { S.editImg = d; document.getElementById('p-prev').innerHTML = `<img src="${d}">`; toast('Foto produk dipilih'); }
+    };
+    document.getElementById('p-ok').onclick = async () => {
+      try {
+        const b = { name: v('p-nm'), category: v('p-ct'), price: v('p-pr'), stock: v('p-st'), unit: v('p-un'), desc: v('p-ds'), image: S.editImg };
+        await (p.id ? api('/products/' + p.id, 'PUT', b) : api('/products', 'POST', b));
+        closeModal(); toast('Produk tersimpan');
+        await loadAll(); render();
+      } catch (e) { toast(e.message); }
+    };
+  }
+};
+
+boot();
