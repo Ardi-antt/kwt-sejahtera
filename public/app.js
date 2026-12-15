@@ -193,6 +193,40 @@ async function api(path, method = 'GET', body) {
   return j;
 }
 
+function saveRoute(screen, params = {}) {
+  try { sessionStorage.setItem('kwt_route', JSON.stringify({ screen, params })); } catch {}
+  if (!IS_APP && !location.hash.startsWith('#auth')) {
+    const q = new URLSearchParams();
+    q.set('p', screen);
+    if (params.id != null) q.set('id', String(params.id));
+    if (params.cid != null) q.set('cid', String(params.cid));
+    if (params.fromCart) q.set('cart', '1');
+    history.replaceState(null, '', location.pathname + '#' + q.toString());
+  }
+}
+
+function loadRoute() {
+  try {
+    const raw = sessionStorage.getItem('kwt_route');
+    if (raw) {
+      const r = JSON.parse(raw);
+      if (r && typeof r.screen === 'string') return { screen: r.screen, params: r.params || {} };
+    }
+  } catch {}
+  if (location.hash.startsWith('#p=')) {
+    const q = new URLSearchParams(location.hash.slice(1));
+    const scr = q.get('p');
+    if (scr) {
+      const params = {};
+      if (q.has('id')) params.id = /^\d+$/.test(q.get('id')) ? +q.get('id') : q.get('id');
+      if (q.has('cid')) params.cid = q.get('cid');
+      if (q.get('cart') === '1') params.fromCart = true;
+      return { screen: scr, params };
+    }
+  }
+  return null;
+}
+
 function go(screen, params = {}) {
   if (!S.user && ['order', 'orderForm', 'editprofil', 'chat', 'odetail', 'rate'].includes(screen)) {
     toast('Silakan masuk atau buat akun terlebih dahulu');
@@ -202,6 +236,7 @@ function go(screen, params = {}) {
   S.screen = screen;
   S.params = params;
   S.attachOpen = false;
+  saveRoute(screen, params);
   closeModal();
   const lb = document.getElementById('lightbox');
   if (lb) lb.innerHTML = '';
@@ -304,25 +339,33 @@ window.__onNativeAuth = async (token, err) => {
   try {
     S.user = (await api('/me')).user;
     toast(`Masuk sebagai ${S.user.name}`);
-    await afterAuth();
+    await afterAuth(true);
   } catch (e) {
     toast(e.message || 'Gagal masuk dengan Google');
   }
 };
 
 async function boot() {
+  let freshAuth = false;
   if (location.hash.startsWith('#auth=')) {
     const tok = decodeURIComponent(location.hash.slice(6));
     history.replaceState(null, '', location.pathname);
-    if (tok) { S.token = tok; localStorage.setItem('token', tok); }
+    if (tok) { S.token = tok; localStorage.setItem('token', tok); freshAuth = true; }
   } else if (location.hash.startsWith('#auth_err=')) {
     const msg = decodeURIComponent(location.hash.slice(10)).replace(/_/g, ' ');
     history.replaceState(null, '', location.pathname);
     setTimeout(() => toast(msg), 250);
   }
   if (IS_APP) BASE = DEFAULT_SERVER;
+  const saved = !freshAuth ? loadRoute() : null;
+  if (saved && screens[saved.screen]) {
+    S.screen = saved.screen;
+    S.params = saved.params || {};
+  }
+  const cachedRole = S.token ? localStorage.getItem('kwt_role') : '';
+  if (cachedRole === 'admin') document.body.classList.add('admin');
   S.loading = true;
-  render();
+  if (!S.token || ['home', 'ekatalog'].includes(S.screen)) render();
   try {
     const cfg = await api('/config');
     S.kwt = cfg.kwt;
@@ -332,17 +375,41 @@ async function boot() {
     toast('Gagal terhubung ke server. Periksa koneksi internet Anda.');
   }
   if (S.token) {
-    try { S.user = (await api('/me')).user; }
-    catch { S.token = null; localStorage.removeItem('token'); }
+    try {
+      S.user = (await api('/me')).user;
+      localStorage.setItem('kwt_role', S.user.role || 'customer');
+    } catch {
+      S.token = null; localStorage.removeItem('token'); localStorage.removeItem('kwt_role');
+    }
   }
-  await afterAuth();
+  await afterAuth(freshAuth);
 }
 
-async function afterAuth() {
-  document.body.classList.toggle('admin', isAdmin());
-  S.screen = isAdmin() ? 'dash' : 'home';
+async function afterAuth(fresh = false) {
+  const admin = isAdmin();
+  document.body.classList.toggle('admin', admin);
+  if (S.user) localStorage.setItem('kwt_role', S.user.role || 'customer');
+  const ADMIN_ONLY = ['dash', 'produk', 'kas', 'rekap', 'achats', 'achat'];
+  const CUST_ONLY = ['home', 'notif', 'ekatalog', 'detail', 'cart', 'profil', 'odetail', 'rate', 'editprofil', 'chat'];
+  const NEED_LOGIN = ['order', 'orderForm', 'editprofil', 'chat', 'odetail', 'rate'];
+  if (fresh || !S.screen || !screens[S.screen]) {
+    S.screen = admin ? 'dash' : 'home';
+    S.params = {};
+  } else {
+    if (S.user && ['login', 'signup', 'forgot'].includes(S.screen)) { S.screen = admin ? 'dash' : 'home'; S.params = {}; }
+    if (admin && CUST_ONLY.includes(S.screen)) { S.screen = 'dash'; S.params = {}; }
+    if (!admin && ADMIN_ONLY.includes(S.screen)) { S.screen = 'home'; S.params = {}; }
+    if (!S.user && NEED_LOGIN.includes(S.screen)) { S.screen = 'login'; S.params = {}; }
+  }
   await loadAll();
+  if (S.screen === 'chat' && S.user && !admin) {
+    await openChat(S.user.id).catch(() => { S.screen = 'profil'; S.params = {}; });
+  } else if (S.screen === 'achat' && admin) {
+    if (S.params?.cid) await openChat(S.params.cid).catch(() => { S.screen = 'achats'; S.params = {}; });
+    else { S.screen = 'achats'; S.params = {}; }
+  }
   S.loading = false;
+  saveRoute(S.screen, S.params);
   connectSSE();
   render();
 }
@@ -446,6 +513,8 @@ function doLogout(silent) {
   if (lb) lb.innerHTML = '';
   S.token = null; S.user = null;
   localStorage.removeItem('token');
+  localStorage.removeItem('kwt_role');
+  try { sessionStorage.removeItem('kwt_route'); } catch {}
   S.orders = []; S.chat = null; S.unread = 0; S.threads = []; S.attachOpen = false;
   S.cart = []; saveCart();
   document.body.classList.remove('admin');
@@ -2024,8 +2093,8 @@ const actions = {
     await openChat(S.user.id);
     go('chat');
   },
-  async chatcust(t) { await openChat(t.dataset.id); go('achat'); },
-  async openthread(t) { await openChat(t.dataset.id); go('achat'); },
+  async chatcust(t) { await openChat(t.dataset.id); go('achat', { cid: t.dataset.id }); },
+  async openthread(t) { await openChat(t.dataset.id); go('achat', { cid: t.dataset.id }); },
   delchat: t => {
     const cid = t.dataset.id;
     const nm = t.dataset.name || cid;
@@ -2077,7 +2146,7 @@ const actions = {
       S.token = r.token; S.user = r.user;
       localStorage.setItem('token', r.token);
       toast(`Selamat datang, ${r.user.name}`);
-      await afterAuth();
+      await afterAuth(true);
     } catch (e) { document.getElementById('lerr').textContent = e.message; }
   },
   google: () => openGoogleModal(),
@@ -2122,7 +2191,7 @@ const actions = {
       localStorage.setItem('token', r.token);
       S.signup = { otpSent: false, verified: false, otpCode: '', delivery: '', cooldown: 0, email: '' };
       toast('Akun berhasil dibuat!');
-      await afterAuth();
+      await afterAuth(true);
     } catch (e) { er.textContent = e.message; }
   },
   async sendreset() {
