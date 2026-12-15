@@ -34,7 +34,8 @@ const S = {
   rev: 5,
   detailQty: 1,
   kasCat: '',
-  returnOrder: null
+  returnOrder: null,
+  loading: true
 };
 
 // ---------------- HELPERS & SVG ICONS ----------------
@@ -231,10 +232,20 @@ async function resizeImage(file, max = 720, quality = 0.78) {
 
 function pickFile(capture, max = 720) {
   return new Promise(res => {
+    let done = false;
+    const finish = val => {
+      if (done) return;
+      done = true;
+      window.removeEventListener('focus', onFocus);
+      res(val);
+    };
+    const onFocus = () => setTimeout(() => { if (!i.files || !i.files.length) finish(null); }, 450);
     const i = document.createElement('input');
     i.type = 'file'; i.accept = 'image/*';
     if (capture) i.capture = 'environment';
-    i.onchange = () => i.files[0] ? resizeImage(i.files[0], max).then(res) : res(null);
+    i.onchange = () => i.files[0] ? resizeImage(i.files[0], max).then(finish) : finish(null);
+    i.oncancel = () => finish(null);
+    window.addEventListener('focus', onFocus);
     i.click();
   });
 }
@@ -293,6 +304,8 @@ async function boot() {
     setTimeout(() => toast(msg), 250);
   }
   if (IS_APP) BASE = DEFAULT_SERVER;
+  S.loading = true;
+  render();
   try {
     const cfg = await api('/config');
     S.kwt = cfg.kwt;
@@ -311,6 +324,7 @@ async function afterAuth() {
   document.body.classList.toggle('admin', isAdmin());
   S.screen = isAdmin() ? 'dash' : 'home';
   await loadAll();
+  S.loading = false;
   connectSSE();
   render();
 }
@@ -507,9 +521,16 @@ document.addEventListener('click', async e => {
   if (fn) {
     e.stopPropagation();
     if (t.dataset.busy) return;
+    const spinActs = ['login', 'sendotp', 'verotp', 'signup', 'placeorder', 'saveprofile', 'addkas', 'submitrate', 'pickavatar', 'cam', 'media'];
+    const showSpin = t.tagName === 'BUTTON' && spinActs.includes(t.dataset.act);
+    const origHtml = showSpin ? t.innerHTML : null;
     t.dataset.busy = '1';
+    if (showSpin) { t.disabled = true; t.innerHTML = `<span class="btn-spin"></span> Memproses...`; }
     try { await fn(t); } catch (er) { toast(er.message); }
-    finally { delete t.dataset.busy; }
+    finally {
+      delete t.dataset.busy;
+      if (showSpin && document.contains(t)) { t.disabled = false; t.innerHTML = origHtml; }
+    }
   }
 });
 
@@ -549,6 +570,10 @@ function filteredProducts() {
   if (S.sort === 'rating') list = list.slice().sort((a, b) => (b.rating.avg || 0) - (a.rating.avg || 0));
   return list;
 }
+
+const skelGrid = (n = 4) => Array.from({ length: n }, () =>
+  `<div class="skel-card"><div class="skel skel-thumb"></div><div class="skel skel-line"></div><div class="skel skel-line w60"></div><div class="skel skel-line w40"></div></div>`
+).join('');
 
 function prodCard(p) {
   const v = catVisual(p.category, p.name);
@@ -621,7 +646,7 @@ screens.home = () => {
         <button class="ghost xs" data-go="ekatalog">Lihat semua →</button>
       </div>
       <div class="prod-grid" id="prod-grid">
-        ${featured.map(prodCard).join('') || '<div class="card c col" style="grid-column:1/-1;padding:26px 16px"><div style="font-size:32px">🌿</div><div class="b">Katalog Produk Belum Tersedia</div><div class="mu">Produk hasil tani &amp; olahan KWT Sejahtera akan tampil di sini setelah ditambahkan oleh Admin.</div></div>'}
+        ${S.loading ? skelGrid(4) : (featured.map(prodCard).join('') || '<div class="card c col" style="grid-column:1/-1;padding:26px 16px"><div style="font-size:32px">🌿</div><div class="b">Katalog Produk Belum Tersedia</div><div class="mu">Produk hasil tani &amp; olahan KWT Sejahtera akan tampil di sini setelah ditambahkan oleh Admin.</div></div>')}
       </div>
       ${sponsor()}
     `
@@ -653,7 +678,7 @@ screens.ekatalog = () => {
         <button class="xs ${S.sort === 'rating' ? '' : 'sec'}" data-act="sort" data-v="rating">★ Terbaik</button>
       </div>
       <div class="prod-grid" id="prod-grid">
-        ${list.map(prodCard).join('') || '<div class="card c col" style="grid-column:1/-1;padding:26px 16px"><div style="font-size:32px">🛍️</div><div class="b">Belum Ada Produk</div><div class="mu">Produk akan muncul otomatis setelah ditambahkan oleh Admin KWT.</div></div>'}
+        ${S.loading ? skelGrid(4) : (list.map(prodCard).join('') || '<div class="card c col" style="grid-column:1/-1;padding:26px 16px"><div style="font-size:32px">🛍️</div><div class="b">Belum Ada Produk</div><div class="mu">Produk akan muncul otomatis setelah ditambahkan oleh Admin KWT.</div></div>')}
       </div>
     `
   };
@@ -1940,16 +1965,31 @@ const actions = {
     `);
     document.getElementById('p-x').onclick = document.getElementById('p-c').onclick = closeModal;
     document.getElementById('p-img').onclick = async () => {
-      const d = await pickFile(false, 720);
-      if (d) { S.editImg = d; document.getElementById('p-prev').innerHTML = `<img src="${imgSrc(d)}" decoding="async">`; toast('Foto produk dipilih'); }
+      const btn = document.getElementById('p-img');
+      if (btn.disabled) return;
+      const orig = btn.innerHTML;
+      btn.disabled = true; btn.innerHTML = `<span class="btn-spin"></span> Memuat foto...`;
+      try {
+        const d = await pickFile(false, 720);
+        if (d) { S.editImg = d; document.getElementById('p-prev').innerHTML = `<img src="${imgSrc(d)}" decoding="async">`; toast('Foto produk dipilih'); }
+      } finally {
+        if (document.contains(btn)) { btn.disabled = false; btn.innerHTML = orig; }
+      }
     };
     document.getElementById('p-ok').onclick = async () => {
+      const btn = document.getElementById('p-ok');
+      if (btn.disabled) return;
+      const orig = btn.innerHTML;
+      btn.disabled = true; btn.innerHTML = `<span class="btn-spin"></span> Menyimpan...`;
       try {
         const b = { name: v('p-nm'), category: v('p-ct'), price: v('p-pr'), stock: v('p-st'), unit: v('p-un'), desc: v('p-ds'), image: S.editImg };
         await (p.id ? api('/products/' + p.id, 'PUT', b) : api('/products', 'POST', b));
         closeModal(); toast('Produk tersimpan');
         await loadAll(); render();
-      } catch (e) { toast(e.message); }
+      } catch (e) {
+        toast(e.message);
+        if (document.contains(btn)) { btn.disabled = false; btn.innerHTML = orig; }
+      }
     };
   }
 };

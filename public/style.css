@@ -66,11 +66,30 @@ button{
   background:linear-gradient(135deg,var(--p),var(--pd));color:#fff;font-weight:700;
   display:inline-flex;align-items:center;justify-content:center;gap:7px;
   box-shadow:0 4px 14px rgba(5,150,105,.24);
-  transition:background .15s ease,border-color .15s ease,color .15s ease;
+  transition:background-color .12s ease,border-color .12s ease,color .12s ease,opacity .12s ease;
 }
 button:hover:not(:disabled){filter:brightness(1.04)}
-button:active:not(:disabled){filter:brightness(.96)}
-button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
+button:active:not(:disabled){opacity:.84}
+button:disabled{opacity:.48;cursor:not-allowed;box-shadow:none}
+
+/* Functional loading indicators (spinner & skeleton) */
+.btn-spin{
+  display:inline-block;width:14px;height:14px;border-radius:50%;flex:none;
+  border:2px solid currentColor;border-top-color:transparent;
+  animation:spin .7s linear infinite;
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+.skel{
+  background:linear-gradient(90deg,#eef2f6 25%,#f8fafc 50%,#eef2f6 75%);
+  background-size:200% 100%;
+  animation:skelShimmer 1.3s linear infinite;
+  border-radius:10px;
+}
+@keyframes skelShimmer{from{background-position:200% 0}to{background-position:-200% 0}}
+.skel-card{background:#fff;border:1px solid var(--bd);border-radius:16px;overflow:hidden;box-shadow:var(--sh-sm)}
+.skel-thumb{height:clamp(98px,24vw,136px);border-radius:0}
+.skel-line{height:12px;margin:8px 10px}
+.skel-line.w60{width:60%}.skel-line.w40{width:40%;height:14px;margin-bottom:12px}
 button.sec{background:#ffffff;color:var(--tx);border:1.5px solid var(--bd);box-shadow:var(--sh-sm)}
 button.sec:hover:not(:disabled){background:var(--bg2);border-color:var(--bd2);filter:none}
 button.ghost{background:transparent;color:var(--mu);box-shadow:none;padding:8px 10px}
@@ -138,10 +157,12 @@ body.admin .nav{order:2}
   background:transparent;color:var(--mu);border-radius:14px;padding:5px 2px;
   font-size:11px;font-weight:600;position:relative;box-shadow:none;white-space:nowrap;
   display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0;overflow:hidden;
+  transition:color .12s ease,opacity .12s ease;
 }
 body.admin .nav button{font-size:10.5px}
 .nav button .ic-wrap{
   width:clamp(32px,9vw,40px);height:26px;border-radius:99px;display:grid;place-items:center;
+  transition:background-color .12s ease,color .12s ease;
 }
 .nav button svg{width:clamp(18px,4.8vw,20px);height:clamp(18px,4.8vw,20px);stroke-width:2}
 .nav button .lbl-full{display:none}
@@ -167,8 +188,9 @@ body.admin .nav button{font-size:10.5px}
   padding:clamp(11px,3vw,15px);min-width:0;
   box-shadow:var(--sh-sm);
 }
-.card.tap{cursor:pointer}
+.card.tap{cursor:pointer;transition:background-color .12s ease,border-color .12s ease,opacity .12s ease}
 .card.tap:hover{border-color:#6ee7b7;background:var(--card2)}
+.card.tap:active{opacity:.88}
 .row{display:flex;gap:10px;align-items:center;min-width:0}
 .col{display:flex;flex-direction:column;gap:8px;min-width:0}
 .sp{flex:1;min-width:0}
@@ -237,9 +259,10 @@ body.admin .nav button{font-size:10.5px}
 .p-card{
   background:#ffffff;border:1px solid var(--bd);border-radius:16px;overflow:hidden;
   display:flex;flex-direction:column;cursor:pointer;position:relative;min-width:0;
-  box-shadow:var(--sh-sm);
+  box-shadow:var(--sh-sm);transition:border-color .12s ease,opacity .12s ease;
 }
 .p-card:hover{border-color:#6ee7b7}
+.p-card:active{opacity:.88}
 .p-thumb{
   height:clamp(98px,24vw,136px);position:relative;display:grid;place-items:center;overflow:hidden;
   background:linear-gradient(135deg,#ecfdf5,#d1fae5);
@@ -315,12 +338,13 @@ body.admin .nav button{font-size:10.5px}
 /* Order Stepper Timeline */
 .timeline{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:6px 0 4px}
 .t-step{display:flex;flex-direction:column;align-items:center;text-align:center;position:relative;gap:5px}
-.t-step::before{content:"";position:absolute;top:11px;left:-50%;width:100%;height:2px;background:var(--bd);z-index:0}
+.t-step::before{content:"";position:absolute;top:11px;left:-50%;width:100%;height:2px;background:var(--bd);z-index:0;transition:background-color .22s ease}
 .t-step:first-child::before{display:none}
 .t-step.done::before,.t-step.cur::before{background:var(--p)}
 .t-dot{
   width:22px;height:22px;border-radius:50%;background:var(--bg2);border:2px solid var(--bd2);
   display:grid;place-items:center;font-size:11px;font-weight:800;position:relative;z-index:1;color:var(--mu);
+  transition:background-color .22s ease,border-color .22s ease,color .22s ease;
 }
 .t-step.done .t-dot{background:var(--p);border-color:var(--p);color:#fff}
 .t-step.cur .t-dot{background:#ffffff;border-color:var(--p);color:var(--pl);box-shadow:0 0 0 4px rgba(16,185,129,.2)}
@@ -481,8 +505,10 @@ body.admin .nav button{font-size:10.5px}
   display:flex;gap:12px;align-items:center;padding:12px 14px;
   background:#ffffff;border:1px solid var(--bd);border-radius:16px;
   cursor:pointer;position:relative;box-shadow:var(--sh-sm);min-width:0;
+  transition:background-color .12s ease,border-color .12s ease,opacity .12s ease;
 }
 .thread-item:hover{border-color:#6ee7b7;background:var(--card2)}
+.thread-item:active{opacity:.88}
 
 /* Phone Call Overlay with Safe Area */
 #call-layer:empty{display:none}
