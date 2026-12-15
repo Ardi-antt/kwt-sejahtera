@@ -182,12 +182,14 @@ function haversine(a, b, c, d) {
   return +(2 * R * Math.asin(Math.sqrt(h))).toFixed(1);
 }
 function extractCoords(raw) {
-  const s = String(raw || '');
+  let s = String(raw || '');
+  try { s = decodeURIComponent(s); } catch {}
   const patterns = [
     /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/,
-    /[?&](?:q|ll|destination)=(-?\d+\.\d+)(?:%2C|,)\s*(-?\d+\.\d+)/i,
-    /@(-?\d+\.\d+),(-?\d+\.\d+)/,
-    /(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/
+    /[?&](?:q|ll|destination)=(-?\d+\.\d+)[,\s+]+(-?\d+\.\d+)/i,
+    /\/(?:search|place)\/(-?\d+\.\d+)[,\s+]+(-?\d+\.\d+)/i,
+    /@(-?\d+\.\d+)[,\s+]+(-?\d+\.\d+)/,
+    /(-?\d+\.\d+)\s*,\s*\+?(-?\d+\.\d+)/
   ];
   for (const re of patterns) {
     const m = s.match(re);
