@@ -993,10 +993,10 @@ screens.profil = () => {
         </div>
       </div>
 
-      <div class="card col" style="gap:7px">
-        <div class="row" style="align-items:flex-start"><span style="font-size:16px">📍</span><div class="sp"><div>${esc(u.address || 'Alamat belum diatur')}</div>${u.lat != null ? `<div class="mu">Titik GMap: ${(+u.lat).toFixed(5)}, ${(+u.lng).toFixed(5)}</div>` : ''}</div></div>
-        <div class="row"><span>📱</span><span class="sp">${esc(u.phone || 'No. HP belum diisi')}</span></div>
-        <div class="row"><span>✉️</span><span class="sp">${esc(u.email || '-')}</span></div>
+      <div class="card col" style="gap:9px">
+        <div class="row" style="align-items:flex-start"><span style="font-size:15px">📍</span><div class="sp"><div class="prof-info">${esc(u.address || 'Alamat belum diatur')}</div>${u.lat != null ? `<div class="mu">Titik GMap: ${(+u.lat).toFixed(5)}, ${(+u.lng).toFixed(5)}</div>` : ''}</div></div>
+        <div class="row"><span style="font-size:15px">📱</span><span class="sp prof-info">${esc(u.phone || 'No. HP belum diisi')}</span></div>
+        <div class="row"><span style="font-size:15px">✉️</span><span class="sp prof-info">${esc(u.email || '-')}</span></div>
         <div class="grid2" style="margin-top:4px">
           <button class="sec sm" data-go="editprofil">✏️ Edit Profil</button>
           <button class="blue sm" data-go="chat">💬 Chat Admin${S.unread ? ` (${S.unread})` : ''}</button>
