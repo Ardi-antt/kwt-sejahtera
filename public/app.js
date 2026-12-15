@@ -184,6 +184,9 @@ function go(screen, params = {}) {
   S.screen = screen;
   S.params = params;
   S.attachOpen = false;
+  closeModal();
+  const lb = document.getElementById('lightbox');
+  if (lb) lb.innerHTML = '';
   document.body.classList.remove('kb-open');
   if (screen === 'detail') S.detailQty = 1;
   render();
@@ -381,16 +384,24 @@ function connectSSE() {
 }
 
 function softRender() {
-  const skip = ['chat', 'achat', 'login', 'signup', 'editprofil', 'rate'];
+  const skip = ['chat', 'achat', 'login', 'signup', 'editprofil', 'rate', 'kas'];
   if (!isAdmin()) skip.push('order');
-  if (!skip.includes(S.screen)) render();
+  if (skip.includes(S.screen)) return;
+  if (document.getElementById('active-modal')) return;
+  const ae = document.activeElement;
+  if (ae && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName)) return;
+  render();
 }
 
 function doLogout(silent) {
   if (S.token && !silent) api('/logout', 'POST').catch(() => 0);
+  if (S.call) cleanupCall();
+  closeModal();
+  const lb = document.getElementById('lightbox');
+  if (lb) lb.innerHTML = '';
   S.token = null; S.user = null;
   localStorage.removeItem('token');
-  S.orders = []; S.chat = null; S.unread = 0; S.threads = [];
+  S.orders = []; S.chat = null; S.unread = 0; S.threads = []; S.attachOpen = false;
   document.body.classList.remove('admin');
   connectSSE();
   go('home');
@@ -453,12 +464,12 @@ function render() {
     ${rightHeader}
   </header>`;
 
-  const showDesktopAdminNav = a && scr === 'achat' && matchMedia('(min-width:900px)').matches;
+  document.body.dataset.scr = scr;
   $app.innerHTML = `<div class="shell">
-    ${(a && !noNav) || showDesktopAdminNav ? navHtml : ''}
+    ${a && (!noNav || scr === 'achat') ? navHtml : ''}
     <div class="pane">
       ${header}
-      ${out.fullBody ? out.html : `<main class="main anim-in">${out.html}</main>`}
+      ${out.fullBody ? out.html : `<main class="main">${out.html}</main>`}
       ${!a && !noNav ? navHtml : ''}
     </div>
   </div>`;
@@ -495,7 +506,10 @@ document.addEventListener('click', async e => {
   const fn = actions[t.dataset.act];
   if (fn) {
     e.stopPropagation();
+    if (t.dataset.busy) return;
+    t.dataset.busy = '1';
     try { await fn(t); } catch (er) { toast(er.message); }
+    finally { delete t.dataset.busy; }
   }
 });
 
@@ -1811,11 +1825,11 @@ const actions = {
   },
   attach() {
     S.attachOpen = !S.attachOpen;
-    document.querySelector('.attach')?.remove();
+    document.querySelectorAll('.attach').forEach(x => x.remove());
     const btn = document.querySelector('.compose .plus');
     btn?.classList.toggle('open', S.attachOpen);
     if (S.attachOpen) {
-      document.querySelector('.compose:last-child').insertAdjacentHTML('beforeend',
+      document.querySelector('.compose:last-child')?.insertAdjacentHTML('beforeend',
         `<div class="attach">
           <button type="button" data-act="cam"><span class="at-ic g">${ICO.camera}</span><span><b>Kamera</b><small class="mu" style="display:block">Ambil foto langsung</small></span></button>
           <button type="button" data-act="media"><span class="at-ic b">${ICO.gallery}</span><span><b>Upload Media</b><small class="mu" style="display:block">Pilih dari galeri</small></span></button>
@@ -1823,8 +1837,8 @@ const actions = {
       );
     }
   },
-  async cam() { S.attachOpen = false; const d = await pickFile(true, 900); if (d) await sendMsg({ media: d }); },
-  async media() { S.attachOpen = false; const d = await pickFile(false, 900); if (d) await sendMsg({ media: d }); },
+  async cam() { S.attachOpen = false; document.querySelectorAll('.attach').forEach(x => x.remove()); const d = await pickFile(true, 900); if (d) await sendMsg({ media: d }); },
+  async media() { S.attachOpen = false; document.querySelectorAll('.attach').forEach(x => x.remove()); const d = await pickFile(false, 900); if (d) await sendMsg({ media: d }); },
   sendchat: () => sendMsg(),
   rmref: () => { S.chatRef = null; chatScreenRefresh(); },
   async startcall() {
