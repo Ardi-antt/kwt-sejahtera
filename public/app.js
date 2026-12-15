@@ -180,11 +180,21 @@ function toast(t) {
 }
 
 async function api(path, method = 'GET', body) {
-  const r = await fetch(BASE + '/api' + path, {
-    method,
-    headers: { 'Content-Type': 'application/json', ...(S.token ? { Authorization: 'Bearer ' + S.token } : {}) },
-    body: body ? JSON.stringify(body) : undefined
-  });
+  const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const tm = ac ? setTimeout(() => ac.abort(), 15000) : null;
+  let r;
+  try {
+    r = await fetch(BASE + '/api' + path, {
+      method,
+      headers: { 'Content-Type': 'application/json', ...(S.token ? { Authorization: 'Bearer ' + S.token } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ac?.signal
+    });
+  } catch (e) {
+    throw new Error(e?.name === 'AbortError' ? 'Koneksi ke server lambat, coba lagi' : 'Tidak dapat terhubung ke server');
+  } finally {
+    if (tm) clearTimeout(tm);
+  }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
     if (r.status === 401 && S.token && path !== '/login') doLogout(true);
@@ -345,6 +355,13 @@ window.__onNativeAuth = async (token, err) => {
   }
 };
 
+function renderBootSplash() {
+  $app.innerHTML = `<div class="shell"><div class="auth-wrap" style="justify-content:center;gap:12px">
+    <img class="auth-logo" src="${LOGO}" alt="Logo KWT" style="width:68px;height:68px">
+    <div class="row" style="gap:8px;color:var(--tx2);font-weight:600;font-size:13.5px"><span class="btn-spin" style="color:var(--p)"></span><span>Memuat halaman...</span></div>
+  </div></div>`;
+}
+
 async function boot() {
   let freshAuth = false;
   if (location.hash.startsWith('#auth=')) {
@@ -365,7 +382,19 @@ async function boot() {
   const cachedRole = S.token ? localStorage.getItem('kwt_role') : '';
   if (cachedRole === 'admin') document.body.classList.add('admin');
   S.loading = true;
-  if (!S.token || ['home', 'ekatalog'].includes(S.screen)) render();
+
+  // Tampilkan UI langsung (tidak pernah layar putih polos saat refresh)
+  const PUBLIC_SAFE = ['home', 'notif', 'ekatalog', 'cart', 'profil', 'login', 'signup', 'forgot'];
+  if (!S.token && PUBLIC_SAFE.includes(S.screen)) {
+    render();
+  } else if (!S.token && !PUBLIC_SAFE.includes(S.screen)) {
+    S.screen = 'home';
+    S.params = {};
+    render();
+  } else {
+    renderBootSplash();
+  }
+
   try {
     const cfg = await api('/config');
     S.kwt = cfg.kwt;
@@ -530,10 +559,18 @@ function notifCount() {
 
 function render() {
   const a = isAdmin();
-  const scr = S.screen;
+  let scr = S.screen;
   const noNav = ['login', 'signup', 'forgot', 'chat', 'achat'].includes(scr);
-  const V = screens[scr] || screens.home;
-  const out = V();
+  let out;
+  try {
+    const V = screens[scr] || (a ? screens.dash : screens.home);
+    out = V();
+  } catch (err) {
+    console.error('[RENDER ERROR]', scr, err);
+    scr = a ? 'dash' : 'home';
+    S.screen = scr;
+    out = (a ? screens.dash : screens.home)();
+  }
 
   const nav = a
     ? [
@@ -1070,12 +1107,13 @@ screens.rate = () => {
 };
 
 screens.orderForm = () => {
+  const u = S.user;
+  if (!u) return screens.login();
   const fromCart = !!S.params.fromCart;
   const cItems = fromCart ? cartItems() : [];
   if (fromCart && !cItems.length) return screens.cart();
   const p = !fromCart ? S.products.find(x => x.id === (S.params.id || S.products[0]?.id)) : null;
   if (!fromCart && !p) return { title: 'Form Pemesanan', backTo: 'ekatalog', html: '<div class="card c mu">Produk belum tersedia</div>' };
-  const u = S.user;
   const d = S.params.draft || {};
   const delivery = d.delivery || 'ambil';
   const qty = !fromCart ? Math.min(p.stock || 1, Math.max(1, d.qty || 1)) : 1;
@@ -1158,6 +1196,7 @@ screens.orderForm = () => {
 
 screens.editprofil = () => {
   const u = S.user;
+  if (!u) return screens.login();
   return {
     title: 'Edit Profil',
     sub: 'Alamat otomatis tersinkron ke pemesanan',
