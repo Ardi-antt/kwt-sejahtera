@@ -39,7 +39,8 @@ const S = {
   online: navigator.onLine !== false,
   qris: { image: '', name: 'KWT Sejahtera Cepaka' },
   cart: (() => { try { return JSON.parse(localStorage.getItem('kwt_cart') || '[]'); } catch { return []; } })(),
-  forgot: { sent: false, email: '', delivery: '', code: '', cooldown: 0 }
+  forgot: { sent: false, email: '', delivery: '', code: '', cooldown: 0 },
+  origin: (() => { try { return JSON.parse(sessionStorage.getItem('kwt_origin') || '{}'); } catch { return {}; } })()
 };
 
 // ---------------- HELPERS & SVG ICONS ----------------
@@ -242,6 +243,16 @@ function go(screen, params = {}) {
     toast('Silakan masuk atau buat akun terlebih dahulu');
     screen = 'login';
     params = {};
+  }
+  if (screen === 'cart' && S.screen && !['cart', 'order', 'orderForm'].includes(S.screen)) {
+    S.origin.cart = { screen: S.screen, params: S.params };
+    try { sessionStorage.setItem('kwt_origin', JSON.stringify(S.origin)); } catch {}
+  } else if (screen === 'chat' && S.screen && S.screen !== 'chat') {
+    S.origin.chat = { screen: S.screen, params: S.params };
+    try { sessionStorage.setItem('kwt_origin', JSON.stringify(S.origin)); } catch {}
+  } else if (screen === 'detail' && ['home', 'ekatalog'].includes(S.screen)) {
+    S.origin.detail = { screen: S.screen, params: S.params };
+    try { sessionStorage.setItem('kwt_origin', JSON.stringify(S.origin)); } catch {}
   }
   S.screen = screen;
   S.params = params;
@@ -543,7 +554,8 @@ function doLogout(silent) {
   S.token = null; S.user = null;
   localStorage.removeItem('token');
   localStorage.removeItem('kwt_role');
-  try { sessionStorage.removeItem('kwt_route'); } catch {}
+  try { sessionStorage.removeItem('kwt_route'); sessionStorage.removeItem('kwt_origin'); } catch {}
+  S.origin = {};
   S.orders = []; S.chat = null; S.unread = 0; S.threads = []; S.attachOpen = false;
   S.cart = []; saveCart();
   document.body.classList.remove('admin');
@@ -587,7 +599,10 @@ function render() {
         ['ekatalog', ICO.bag, 'Ekatalog', 'E-Katalog'],
         ['profil', ICO.user, 'Profil', 'Profil']
       ];
-  const navOn = scr === 'achat' ? 'achats' : (scr === 'detail' || scr === 'cart' ? 'ekatalog' : (scr === 'editprofil' || scr === 'odetail' || scr === 'rate' ? 'profil' : scr));
+  const tabSet = ['home', 'notif', 'ekatalog', 'profil'];
+  const cartTab = tabSet.includes(S.origin.cart?.screen) ? S.origin.cart.screen : 'home';
+  const detailTab = tabSet.includes(S.origin.detail?.screen) ? S.origin.detail.screen : 'ekatalog';
+  const navOn = scr === 'achat' ? 'achats' : (scr === 'cart' ? cartTab : (scr === 'detail' ? detailTab : (scr === 'editprofil' || scr === 'odetail' || scr === 'rate' ? 'profil' : scr)));
 
   const navHtml = `<nav class="nav">
     ${a ? `<div class="sidebar-brand"><img src="${LOGO}" alt=""><div><div class="b" style="font-size:14px">Admin KWT</div><div class="mu" style="font-size:11px">Dusun Cepaka</div></div></div>` : ''}
@@ -612,7 +627,7 @@ function render() {
         : `<button class="sm" data-go="login">Masuk</button>`}</div>`;
 
   const header = out.noHeader ? '' : `<header class="top">
-    ${out.backTo ? `<button class="sec icon-btn" data-go="${out.backTo}">${ICO.back}</button>` : `<img class="brand-logo" src="${LOGO}" alt="Logo KWT">`}
+    ${out.backTo === '__back' ? `<button class="sec icon-btn" data-act="goback">${ICO.back}</button>` : (out.backTo ? `<button class="sec icon-btn" data-go="${out.backTo}">${ICO.back}</button>` : `<img class="brand-logo" src="${LOGO}" alt="Logo KWT">`)}
     <h1>${esc(out.title || 'KWT Sejahtera')}<small>${out.sub || '<span class="live-dot"></span>Dusun Cepaka'}</small></h1>
     ${topNavHtml}
     ${rightHeader}
@@ -833,7 +848,7 @@ screens.cart = () => {
   return {
     title: 'Keranjang Belanja',
     sub: items.length ? `${count} item dipilih` : 'Belum ada produk dipilih',
-    backTo: 'ekatalog',
+    backTo: '__back',
     html: items.length ? `
       <div class="col">
         ${items.map(({ p, qty }) => {
@@ -881,7 +896,7 @@ screens.detail = () => {
   return {
     title: 'Detail Produk',
     sub: p.category,
-    backTo: 'ekatalog',
+    backTo: '__back',
     html: `
       <div class="card col" style="padding:0;overflow:hidden">
         <div class="p-thumb ${vis.cls}" style="height:180px">
@@ -1674,7 +1689,7 @@ function chatScreen(admin) {
     fullBody: true,
     html: `
       <header class="top">
-        <button class="sec icon-btn" data-go="${admin ? 'achats' : 'profil'}">${ICO.back}</button>
+        <button class="sec icon-btn" ${admin ? 'data-go="achats"' : 'data-act="goback"'}>${ICO.back}</button>
         <img class="av" src="${peer.avatar ? imgSrc(peer.avatar) : defAv(peer.name)}" referrerpolicy="no-referrer" decoding="async" onerror="this.onerror=null;this.src='${defAv(peer.name)}'" style="width:38px;height:38px" alt="">
         <h1>${esc(peer.name)}<small>${admin ? `ID: ${c.customerId} • Privat` : '<span class="live-dot"></span>Online • Dusun Cepaka'}</small></h1>
         <div class="row" style="gap:6px;flex:none">
@@ -1942,6 +1957,13 @@ function keepSignup() {
 
 const actions = {
   logout: () => doLogout(),
+  goback: () => {
+    const prev = S.origin[S.screen];
+    if (prev && prev.screen && prev.screen !== S.screen && screens[prev.screen]) {
+      return go(prev.screen, prev.params || {});
+    }
+    go(isAdmin() ? 'dash' : 'home');
+  },
   cat: t => { S.catFilter = t.dataset.v; render(); },
   sort: t => { S.sort = t.dataset.v; render(); },
   clrsearch: () => { S.search = ''; render(); },
