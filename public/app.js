@@ -1133,10 +1133,10 @@ screens.kas = () => {
     title: 'Kelola Cashflow',
     sub: 'Pendapatan & pengeluaran KWT',
     html: `
-      <div class="adm-grid" style="grid-template-columns:repeat(3,1fr)">
-        <div class="stat"><span class="mu">Pendapatan</span><b style="color:var(--pl);font-size:16px">${rp(S.dash?.masuk)}</b></div>
-        <div class="stat red"><span class="mu">Pengeluaran</span><b style="color:var(--red);font-size:16px">${rp(S.dash?.keluar)}</b></div>
-        <div class="stat blue"><span class="mu">Saldo Bersih</span><b style="font-size:16px">${rp(S.dash?.saldo)}</b></div>
+      <div class="cash-grid">
+        <div class="stat"><span class="mu">Pendapatan</span><b style="color:var(--pl)">${rp(S.dash?.masuk)}</b></div>
+        <div class="stat red"><span class="mu">Pengeluaran</span><b style="color:var(--red)">${rp(S.dash?.keluar)}</b></div>
+        <div class="stat blue"><span class="mu">Saldo Bersih</span><b>${rp(S.dash?.saldo)}</b></div>
       </div>
 
       <div class="card col">
@@ -1192,11 +1192,11 @@ screens.rekap = () => {
     html: `
       <div class="card col">
         <div class="b" style="font-size:15px">Rekap Pesanan Sederhana</div>
-        <table>
+        <div class="table-wrap"><table>
           <tr><th>Status</th><th style="text-align:right">Jumlah</th></tr>
           ${STAT.map(s => `<tr><td>${s}</td><td style="text-align:right"><b>${(d.byStatus || {})[s] || 0}</b></td></tr>`).join('')}
           <tr><td><b>Total Pesanan</b></td><td style="text-align:right"><b style="color:var(--pl)">${d.orders || 0}</b></td></tr>
-        </table>
+        </table></div>
       </div>
 
       <div class="card col">
@@ -1216,10 +1216,10 @@ screens.rekap = () => {
 
       <div class="card col">
         <div class="b" style="font-size:15px">Tabel Arus Kas Bulanan</div>
-        <table>
+        <div class="table-wrap"><table>
           <tr><th>Bulan</th><th>Masuk</th><th>Keluar</th><th>Saldo</th></tr>
           ${mons.map(m => `<tr><td>${m.k}</td><td style="color:var(--pl)">${rp(m.i)}</td><td style="color:var(--red)">${rp(m.o)}</td><td><b>${rp(m.i - m.o)}</b></td></tr>`).join('') || '<tr><td colspan="4" class="c mu">Belum ada transaksi</td></tr>'}
-        </table>
+        </table></div>
       </div>
 
       <button class="full" onclick="window.print()">🖨️ Cetak / Simpan Laporan PDF</button>
