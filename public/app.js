@@ -254,6 +254,10 @@ function go(screen, params = {}) {
     S.origin.detail = { screen: S.screen, params: S.params };
     try { sessionStorage.setItem('kwt_origin', JSON.stringify(S.origin)); } catch {}
   }
+  if (S.screen === 'editprofil' && screen !== 'editprofil' && _epMap) {
+    try { _epMap.remove(); } catch {}
+    _epMap = null; _epPin = null;
+  }
   S.screen = screen;
   S.params = params;
   S.attachOpen = false;
@@ -756,6 +760,7 @@ document.addEventListener('click', async e => {
       return openChat(S.user.id).then(() => go('chat'));
     }
     if (g === 'notif') { S.notifSeen = Date.now(); localStorage.setItem('notifSeen', S.notifSeen); }
+    if (g === 'editprofil') S.returnOrder = null;
     if (g === 'achats') await loadChatSummary().catch(() => 0);
     return go(g, t.dataset.p ? JSON.parse(t.dataset.p) : {});
   }
@@ -790,8 +795,9 @@ document.addEventListener('input', e => {
 
 window.addEventListener('change', e => {
   const t = e.target;
-  if (t.dataset?.act === 'setstatus' || t.dataset?.act === 'orderchg') actions[t.dataset.act](t).catch(er => toast(er.message));
-  if (t.dataset?.act === 'parselink') actions.resolvelink().catch(er => toast(er.message));
+  if (t.dataset?.act === 'setstatus' || t.dataset?.act === 'orderchg') {
+    Promise.resolve(actions[t.dataset.act](t)).catch(er => toast(er.message));
+  }
   if (t.id === 'ep-lat' || t.id === 'ep-lng') {
     const la = v('ep-lat').trim(), lo = v('ep-lng').trim();
     if (la && lo && !isNaN(+la) && !isNaN(+lo)) moveEditPin(+la, +lo);
@@ -1318,7 +1324,7 @@ screens.editprofil = () => {
   return {
     title: 'Edit Profil',
     sub: 'Alamat otomatis tersinkron ke pemesanan',
-    backTo: 'profil',
+    backTo: S.returnOrder ? '__back' : 'profil',
     html: `<div class="card col">
       <div class="c" style="margin-bottom:4px">
         <img class="av lg" id="ep-av" src="${u.avatar ? imgSrc(u.avatar) : defAv(u.name)}" referrerpolicy="no-referrer" decoding="async" onerror="this.onerror=null;this.src='${defAv(u.name)}'" alt=""><br>
@@ -1336,7 +1342,7 @@ screens.editprofil = () => {
       </div>
       <button type="button" class="sec sm" data-act="mylocation">🎯 Deteksi Lokasi GPS Saya</button>
       <div class="row" style="gap:6px">
-        <input id="ep-link" placeholder="Tempel link Google Maps (maps.app.goo.gl / koordinat)" data-act="parselink">
+        <input id="ep-link" placeholder="Tempel link Google Maps (maps.app.goo.gl / koordinat)">
         <button type="button" class="sm blue" data-act="resolvelink" style="flex:none">Baca</button>
       </div>
       <div id="ep-mapwrap"></div>
@@ -1350,6 +1356,11 @@ screens.editprofil = () => {
     </div>`,
     after() {
       initEditMap(u.lat, u.lng);
+      const lk = document.getElementById('ep-link');
+      if (lk) {
+        lk.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); actions.resolvelink().catch(e => toast(e.message)); } };
+        lk.onpaste = () => setTimeout(() => { if (v('ep-link').trim()) actions.resolvelink().catch(() => 0); }, 80);
+      }
     }
   };
 };
@@ -1358,7 +1369,7 @@ screens.editprofil = () => {
 screens.login = () => ({
   noHeader: true,
   fullBody: true,
-  html: `<div class="auth-wrap anim-in">
+  html: `<div class="auth-wrap">
     <div class="auth-card">
       <img class="auth-logo" src="${LOGO}" alt="Logo KWT">
       <h2 class="c" style="font-size:18px;font-weight:800">Masuk ke Akun</h2>
@@ -1393,7 +1404,7 @@ screens.signup = () => {
   return {
     noHeader: true,
     fullBody: true,
-    html: `<div class="auth-wrap anim-in">
+    html: `<div class="auth-wrap">
       <div class="auth-card">
         <img class="auth-logo" src="${LOGO}" alt="Logo KWT" style="width:74px;height:74px">
         <h2 class="c" style="font-size:18px;font-weight:800">Buat Akun Pelanggan</h2>
@@ -1605,11 +1616,11 @@ const adminOrders = () => {
           <div class="row"><b class="sp">${o.id} • ${esc(o.customer)}</b><span class="pill ${stCls(o.status)}">${o.status}</span></div>
           ${Array.isArray(o.items) && o.items.length > 1
             ? `<div class="col" style="gap:2px;padding:6px 8px;background:var(--bg2);border-radius:10px;font-size:12.5px">
-                ${o.items.map(it => `<div class="row"><span class="sp">${esc(it.name)} ×${it.qty}</span><b>${rp(it.price * it.qty)}</b></div>`).join('')}
+                ${o.items.map(it => `<div class="row"><span class="sp">${esc(it.name || it.product)} ×${it.qty}</span><b>${rp((it.price || 0) * (it.qty || 1))}</b></div>`).join('')}
                 <div class="row" style="border-top:1px solid var(--bd);padding-top:4px;margin-top:2px"><b class="sp">Total (+ongkir)</b><b style="color:var(--pl)">${rp(o.total)}</b></div>
               </div>`
             : `<div class="row"><span class="sp">${esc(o.product)} ×${o.qty}</span><b style="color:var(--pl)">${rp(o.total)}</b></div>`}
-          <div class="mu">${o.delivery === 'ambil' ? '🏪 Ambil di tempat' : `🛵 Diantar (${o.distanceKm} km): ${esc(o.address)}`} • ${o.payment.toUpperCase()}</div>
+          <div class="mu">${o.delivery === 'ambil' ? '🏪 Ambil di tempat' : `🛵 Diantar (${o.distanceKm ?? 0} km): ${esc(o.address)}`} • ${(o.payment || 'cod').toUpperCase()}</div>
           ${o.payment === 'qris' ? `<div class="row" style="gap:6px;flex-wrap:wrap">
             ${o.paymentProof
               ? `<span class="pill">✓ Bukti QRIS terkirim</span><button type="button" class="xs sec" data-act="viewproof" data-id="${o.id}">🖼️ Lihat Bukti QRIS</button>`
@@ -1792,7 +1803,7 @@ async function openChat(cid, soft, skipRead) {
 function chatScreen(admin) {
   const c = S.chat;
   if (!c) return { html: '<div class="c mu" style="padding:30px">Memuat percakapan...</div>' };
-  const peer = admin ? c.customer : { name: 'Admin KWT Sejahtera', avatar: LOGO };
+  const peer = admin ? (c.customer || { name: c.customerId || 'Pelanggan', avatar: '' }) : { name: 'Admin KWT Sejahtera', avatar: LOGO };
   const myOrders = !admin ? S.orders : [];
   return {
     noHeader: true,
@@ -1850,14 +1861,15 @@ function renderChatBody() {
   if (!box || !S.chat) return;
   const me = isAdmin() ? 'admin' : 'customer';
   let last = '', h = '';
-  for (const m of S.chat.messages) {
+  for (const m of (S.chat.messages || [])) {
     const d = day(m.ts);
     if (d !== last) { h += `<div class="day">${d}</div>`; last = d; }
     if (m.type === 'call') {
-      const dur = `${Math.floor(m.call.duration / 60)}:${String(m.call.duration % 60).padStart(2, '0')}`;
-      const ok = m.call.result === 'answered';
+      const cinfo = m.call || { duration: 0, result: 'missed' };
+      const dur = `${Math.floor((cinfo.duration || 0) / 60)}:${String((cinfo.duration || 0) % 60).padStart(2, '0')}`;
+      const ok = cinfo.result === 'answered';
       const ic = `<span style="display:inline-flex;color:${ok ? 'var(--pd)' : 'var(--red)'}">${ok ? ICO.phoneFill : ICO.callHangup}</span>`;
-      const txt = ok ? `Panggilan diangkat • ${dur}` : m.call.result === 'rejected' ? 'Panggilan ditolak' : 'Panggilan tidak diangkat';
+      const txt = ok ? `Panggilan diangkat • ${dur}` : cinfo.result === 'rejected' ? 'Panggilan ditolak' : 'Panggilan tidak diangkat';
       h += `<div class="call-log">${ic}<span>${txt} • ${hm(m.ts)}</span></div>`;
       continue;
     }
@@ -2068,6 +2080,11 @@ function keepSignup() {
 const actions = {
   logout: () => doLogout(),
   goback: () => {
+    if (S.screen === 'editprofil' && S.returnOrder) {
+      const ret = S.returnOrder;
+      S.returnOrder = null;
+      return go('order', ret);
+    }
     const prev = S.origin[S.screen];
     if (prev && prev.screen && prev.screen !== S.screen && screens[prev.screen]) {
       return go(prev.screen, prev.params || {});
@@ -2288,7 +2305,7 @@ const actions = {
   async delmsg(t) {
     const id = +t.dataset.id;
     await api('/chat/msg/' + id, 'DELETE');
-    if (S.chat) S.chat.messages = S.chat.messages.filter(m => m.id !== id);
+    if (S.chat) S.chat.messages = (S.chat.messages || []).filter(m => m.id !== id);
     await loadChatSummary().catch(() => 0);
     renderChatBody();
     toast('Pesan dihapus');
@@ -2418,10 +2435,14 @@ const actions = {
   async resolvelink() {
     const raw = v('ep-link').trim();
     if (!raw) return toast('Tempel link atau koordinat Google Maps terlebih dahulu');
-    const r = await api('/map/resolve', 'POST', { input: raw });
-    S.routeDist = { key: `${r.lat},${r.lng}`, km: r.km, fee: r.fee, source: r.source };
-    moveEditPin(r.lat, r.lng, r);
-    toast(`Titik Google Maps terbaca (${r.source === 'jalan' ? 'jarak jalan ' : '±'}${r.km} km)`);
+    if (actions._resolving) return;
+    actions._resolving = true;
+    try {
+      const r = await api('/map/resolve', 'POST', { input: raw });
+      S.routeDist = { key: `${r.lat},${r.lng}`, km: r.km, fee: r.fee, source: r.source };
+      moveEditPin(r.lat, r.lng, r);
+      toast(`Titik Google Maps terbaca (${r.source === 'jalan' ? 'jarak jalan ' : '±'}${r.km} km)`);
+    } finally { actions._resolving = false; }
   },
   openmap: t => {
     const la = t.dataset.lat, lo = t.dataset.lng;
