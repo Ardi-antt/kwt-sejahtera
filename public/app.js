@@ -1403,32 +1403,56 @@ async function sendMsg(extra = {}) {
 }
 
 // ---------------- TELEPON (WebRTC + Signaling Privat) ----------------
-let pc, localStream, callTimer, callSecs = 0, remoteAudio;
+let pc, localStream, callTimer, callSecs = 0, remoteAudio, rtcPromise = null, sigChain = Promise.resolve();
+const MIC_DENIED_MSG = 'Izin mikrofon ditolak. Aktifkan di Pengaturan > Aplikasi > KWT Sejahtera > Izin > Mikrofon';
+function micErrorMsg(e) {
+  return e && e.name === 'NotFoundError' ? 'Mikrofon tidak ditemukan di perangkat ini' : MIC_DENIED_MSG;
+}
+// Minta izin mikrofon sebelum menelepon (dialog izin Android muncul di awal, bukan di tengah panggilan)
+async function preflightMic() {
+  if (!navigator.mediaDevices?.getUserMedia) { toast('Perangkat/browser ini belum mendukung panggilan suara (butuh HTTPS)'); return false; }
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+    s.getTracks().forEach(t => t.stop());
+    return true;
+  } catch (e) { toast(micErrorMsg(e)); return false; }
+}
 function onCallEvent(d) {
   if (d.action === 'incoming') {
     S.call = { cid: d.customerId, role: 'callee', state: 'ringing', peer: isAdmin() ? d.customer : { name: 'Admin KWT', avatar: LOGO } };
     drawCall();
   } else if (d.action === 'answered') {
-    if (S.call) { S.call.state = 'active'; startTimer(); drawCall(); if (S.call.role === 'caller') startRTC(true); }
+    if (S.call) { S.call.state = 'active'; startTimer(); drawCall(); if (S.call.role === 'caller') ensureRTC(true); }
   } else if (d.action === 'signal') handleSignal(d.signal);
   else if (d.action === 'ended') endCallUI();
 }
+// Satu koneksi WebRTC saja per panggilan (mencegah balapan saat dialog izin masih terbuka)
+function ensureRTC(offerer) {
+  if (!rtcPromise) rtcPromise = startRTC(offerer).catch(e => { console.error(e); });
+  return rtcPromise;
+}
 async function startRTC(offerer) {
-  try { localStream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-  catch { toast('Mikrofon butuh izin/HTTPS — panggilan tetap berjalan'); }
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  } catch (e) { toast(micErrorMsg(e)); }
   pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
   localStream && localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
   pc.ontrack = e => { remoteAudio = remoteAudio || new Audio(); remoteAudio.srcObject = e.streams[0]; remoteAudio.play().catch(() => 0); };
-  pc.onicecandidate = e => e.candidate && api('/call/signal', 'POST', { customerId: S.call.cid, signal: { ice: e.candidate } }).catch(() => 0);
+  pc.onicecandidate = e => e.candidate && S.call && api('/call/signal', 'POST', { customerId: S.call.cid, signal: { ice: e.candidate } }).catch(() => 0);
   if (offerer) {
     const o = await pc.createOffer({ offerToReceiveAudio: true });
     await pc.setLocalDescription(o);
     api('/call/signal', 'POST', { customerId: S.call.cid, signal: { sdp: pc.localDescription } });
   }
 }
-async function handleSignal(sig) {
+// Sinyal diproses berurutan agar kandidat ICE tidak mendahului SDP
+function handleSignal(sig) {
+  sigChain = sigChain.then(() => processSignal(sig)).catch(() => 0);
+}
+async function processSignal(sig) {
   if (!S.call) return;
-  if (!pc) await startRTC(false);
+  await ensureRTC(false);
+  if (!pc) return;
   if (sig.sdp) {
     await pc.setRemoteDescription(sig.sdp);
     if (sig.sdp.type === 'offer') {
@@ -1436,7 +1460,7 @@ async function handleSignal(sig) {
       await pc.setLocalDescription(a);
       api('/call/signal', 'POST', { customerId: S.call.cid, signal: { sdp: pc.localDescription } });
     }
-  } else if (sig.ice) pc.addIceCandidate(sig.ice).catch(() => 0);
+  } else if (sig.ice) await pc.addIceCandidate(sig.ice).catch(() => 0);
 }
 function startTimer() {
   callSecs = 0; clearInterval(callTimer);
@@ -1476,6 +1500,8 @@ function endCallUI() {
   localStream && localStream.getTracks().forEach(t => t.stop());
   localStream = null;
   pc && pc.close(); pc = null;
+  rtcPromise = null; sigChain = Promise.resolve();
+  try { window.KwtNative?.setSpeaker?.(false); } catch {}
   S.call = null;
   drawCall();
   if (S.chat) openChat(S.chat.customerId, true).catch(() => 0);
@@ -1752,12 +1778,18 @@ const actions = {
   sendchat: () => sendMsg(),
   rmref: () => { S.chatRef = null; chatScreenRefresh(); },
   async startcall() {
+    if (!(await preflightMic())) return;
     const cid = S.chat.customerId;
     await api('/call/start', 'POST', { customerId: cid });
     S.call = { cid, role: 'caller', state: 'ringing', peer: isAdmin() ? S.chat.customer : { name: 'Admin KWT', avatar: LOGO } };
     drawCall();
   },
-  async callanswer() { S.call.state = 'active'; await api('/call/answer', 'POST', { customerId: S.call.cid }); startTimer(); drawCall(); },
+  async callanswer() {
+    S.call.state = 'active';
+    ensureRTC(false); // dialog izin mikrofon muncul tepat saat tombol Angkat ditekan
+    await api('/call/answer', 'POST', { customerId: S.call.cid });
+    startTimer(); drawCall();
+  },
   async callreject() { await api('/call/end', 'POST', { customerId: S.call.cid, reject: true }); },
   async callend() { await api('/call/end', 'POST', { customerId: S.call.cid }); },
   mute: t => {
@@ -1765,7 +1797,11 @@ const actions = {
     localStream?.getAudioTracks().forEach(a => a.enabled = !muted);
     t.innerHTML = muted ? ICO.micOff : ICO.mic;
   },
-  speaker: t => t.classList.toggle('on'),
+  speaker: t => {
+    const on = t.classList.toggle('on');
+    try { window.KwtNative?.setSpeaker?.(on); } catch {}
+    toast(on ? 'Speaker aktif' : 'Speaker nonaktif');
+  },
 
   // Admin actions
   async setstatus(t) {
