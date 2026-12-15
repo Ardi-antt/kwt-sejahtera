@@ -147,7 +147,14 @@ function readBody(req) {
   return new Promise((resolve, reject) => {
     let s = '';
     req.on('data', d => { s += d; if (s.length > 12e6) { reject(new Error('Terlalu besar')); req.destroy(); } });
-    req.on('end', () => { try { resolve(s ? JSON.parse(s) : {}); } catch { reject(new Error('JSON tidak valid')); } });
+    req.on('end', () => {
+      if (!s) return resolve({});
+      const ct = String(req.headers['content-type'] || '');
+      if (ct.includes('application/x-www-form-urlencoded')) {
+        return resolve(Object.fromEntries(new URLSearchParams(s)));
+      }
+      try { resolve(JSON.parse(s)); } catch { reject(new Error('JSON tidak valid')); }
+    });
   });
 }
 const pub = u => u && ({ id: u.id, role: u.role, username: u.username, name: u.name, phone: u.phone, email: u.email, address: u.address, lat: u.lat, lng: u.lng, avatar: u.avatar });
@@ -236,6 +243,71 @@ async function api(req, res, url) {
     const u = createCustomer({ username, name, phone, email: String(email).toLowerCase(), password });
     delete otps[String(email).toLowerCase()];
     return send(res, 200, { token: newSession(u), user: pub(u) });
+  }
+  if (route === 'GET /api/google/start') {
+    const clientId = getEnv('GOOGLE_CLIENT_ID');
+    const source = url.searchParams.get('source') === 'apk' ? 'apk' : 'web';
+    const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim();
+    const origin = `${proto}://${req.headers.host}`;
+    if (!clientId) {
+      res.writeHead(302, { Location: source === 'apk' ? 'kwtsejahtera://auth?error=GOOGLE_CLIENT_ID_belum_diatur' : '/#auth_err=GOOGLE_CLIENT_ID_belum_diatur' });
+      return res.end();
+    }
+    const nonce = crypto.randomBytes(12).toString('hex');
+    const state = `${source}:${crypto.randomBytes(8).toString('hex')}`;
+    const q = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: `${origin}/api/google/callback`,
+      response_type: 'id_token',
+      response_mode: 'form_post',
+      scope: 'openid email profile',
+      nonce,
+      state,
+      prompt: 'select_account'
+    });
+    res.writeHead(302, { Location: `https://accounts.google.com/o/oauth2/v2/auth?${q.toString()}` });
+    return res.end();
+  }
+  if (route === 'POST /api/google/callback' || route === 'GET /api/google/callback') {
+    const state = String(body.state || url.searchParams.get('state') || 'web:');
+    const isApk = state.startsWith('apk:');
+    const finishErr = msg => {
+      const enc = encodeURIComponent(msg);
+      if (isApk) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        return res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font:15px system-ui;text-align:center;padding:40px 20px"><h3>Login Google Dibatalkan</h3><p>${msg}</p><a href="intent://auth?error=${enc}#Intent;scheme=kwtsejahtera;package=id.kwt.sejahtera;end" style="display:inline-block;padding:12px 20px;background:#059669;color:#fff;border-radius:12px;text-decoration:none;font-weight:700">Kembali ke Aplikasi KWT</a><script>location.href="kwtsejahtera://auth?error=${enc}";</script></body>`);
+      }
+      res.writeHead(302, { Location: `/#auth_err=${enc}` });
+      return res.end();
+    };
+    const idToken = body.id_token || url.searchParams.get('id_token');
+    if (body.error || url.searchParams.get('error') || !idToken) return finishErr('Login Google dibatalkan atau gagal');
+    const clientId = getEnv('GOOGLE_CLIENT_ID');
+    let info;
+    try {
+      const tRes = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(idToken));
+      info = await tRes.json();
+      if (!tRes.ok || info.aud !== clientId || !info.email) return finishErr('Token Google tidak valid');
+    } catch {
+      return finishErr('Gagal verifikasi ke server Google');
+    }
+    const email = String(info.email).toLowerCase();
+    let u = db.users.find(x => x.email && x.email.toLowerCase() === email);
+    if (!u) {
+      u = createCustomer({ username: email.split('@')[0], name: info.name || email.split('@')[0], email, googleId: info.sub || email, avatar: info.picture || '' });
+    } else {
+      if (!u.avatar && info.picture) { u.avatar = info.picture; save(); }
+      if (!u.googleId) { u.googleId = info.sub || email; save(); }
+    }
+    const sessToken = newSession(u);
+    if (isApk) {
+      const deep = `kwtsejahtera://auth?token=${encodeURIComponent(sessToken)}`;
+      const intentUri = `intent://auth?token=${encodeURIComponent(sessToken)}#Intent;scheme=kwtsejahtera;package=id.kwt.sejahtera;end`;
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Masuk Berhasil — KWT Sejahtera</title></head><body style="font:15px system-ui;text-align:center;padding:48px 20px;background:#fff;color:#0f172a"><img src="/img/logo-kwt.png" style="width:72px;height:72px;border-radius:50%"><h2 style="margin:14px 0 6px;color:#047857">Login Google Berhasil!</h2><p style="color:#64748b">Mengembalikan Anda ke aplikasi KWT Sejahtera...</p><a id="go" href="${intentUri}" style="display:inline-block;margin-top:16px;padding:13px 22px;background:#059669;color:#fff;border-radius:12px;text-decoration:none;font-weight:700">Buka Aplikasi KWT Sejahtera</a><script>setTimeout(()=>{location.href=${JSON.stringify(deep)};},150);setTimeout(()=>{location.href=${JSON.stringify(intentUri)};},900);</script></body></html>`);
+    }
+    res.writeHead(302, { Location: `/#auth=${encodeURIComponent(sessToken)}` });
+    return res.end();
   }
   if (route === 'POST /api/google') {
     const clientId = getEnv('GOOGLE_CLIENT_ID');

@@ -1,7 +1,7 @@
 /* E-Katalog KWT Sejahtera — Terintegrasi Web Desktop, Mobile & APK */
 const IS_APP = !!window.Capacitor;
 const DEFAULT_SERVER = 'https://kwt-sejahtera.onrender.com';
-let BASE = localStorage.getItem('server') || (IS_APP ? DEFAULT_SERVER : '');
+let BASE = IS_APP ? DEFAULT_SERVER : '';
 const $app = document.getElementById('app');
 
 const S = {
@@ -202,37 +202,43 @@ const PRESET_LOCS = [
 ];
 
 // ---------------- BOOT & AUTH ----------------
+window.__onNativeAuth = async (token, err) => {
+  if (err) { toast(decodeURIComponent(err).replace(/_/g, ' ')); return; }
+  if (!token) return;
+  S.token = token;
+  localStorage.setItem('token', token);
+  try {
+    S.user = (await api('/me')).user;
+    toast(`Masuk sebagai ${S.user.name}`);
+    await afterAuth();
+  } catch (e) {
+    toast(e.message || 'Gagal masuk dengan Google');
+  }
+};
+
 async function boot() {
-  if (IS_APP && !BASE) BASE = DEFAULT_SERVER;
+  if (location.hash.startsWith('#auth=')) {
+    const tok = decodeURIComponent(location.hash.slice(6));
+    history.replaceState(null, '', location.pathname);
+    if (tok) { S.token = tok; localStorage.setItem('token', tok); }
+  } else if (location.hash.startsWith('#auth_err=')) {
+    const msg = decodeURIComponent(location.hash.slice(10)).replace(/_/g, ' ');
+    history.replaceState(null, '', location.pathname);
+    setTimeout(() => toast(msg), 250);
+  }
+  if (IS_APP) BASE = DEFAULT_SERVER;
   try {
     const cfg = await api('/config');
     S.kwt = cfg.kwt;
     S.googleClientId = cfg.googleClientId || '';
-    if (IS_APP) localStorage.setItem('server', BASE);
   } catch {
-    if (IS_APP) return renderServerSetup('Tidak dapat terhubung ke server. Pastikan server aktif & HP berada di jaringan yang sama.');
+    toast('Gagal terhubung ke server. Periksa koneksi internet Anda.');
   }
   if (S.token) {
     try { S.user = (await api('/me')).user; }
     catch { S.token = null; localStorage.removeItem('token'); }
   }
   await afterAuth();
-}
-
-function renderServerSetup(msg) {
-  $app.innerHTML = `<div class="shell"><div class="auth-wrap"><div class="auth-card">
-    <img class="auth-logo" src="${LOGO}" alt="KWT">
-    <h2 class="c">Hubungkan ke Server</h2>
-    <div class="mu c">Masukkan alamat server KWT (mis. http://192.168.1.12:3100)</div>
-    <label>Alamat Server</label>
-    <input id="srv" value="${esc(BASE || DEFAULT_SERVER)}" inputmode="url">
-    <div class="err">${esc(msg || '')}</div>
-    <button id="srvgo" class="full">Simpan &amp; Sambungkan</button>
-  </div></div></div>`;
-  document.getElementById('srvgo').onclick = () => {
-    localStorage.setItem('server', document.getElementById('srv').value.trim().replace(/\/$/, ''));
-    location.reload();
-  };
 }
 
 async function afterAuth() {
@@ -710,7 +716,6 @@ screens.profil = () => {
       </div>`).join('') || '<div class="card c mu" style="padding:20px">Belum ada pesanan pada kategori ini.</div>'}
 
       <button class="red-soft full" data-act="logout">${ICO.logout} Keluar (Logout)</button>
-      ${IS_APP ? `<button class="sec sm full" data-act="setserver">⚙️ Ganti Alamat Server (${esc(BASE)})</button>` : ''}
       ${sponsor('sm')}
     `
   };
@@ -919,7 +924,7 @@ screens.login = () => ({
         Lanjutkan dengan Google
       </button>
       <div class="c mu" style="margin-top:8px">Belum punya akun? <a href="#" data-go="signup"><b>Daftar di sini</b></a></div>
-      <div class="c mu"><a href="#" data-go="home">← Kembali ke Beranda (Tamu)</a>${IS_APP ? ' • <a href="#" data-act="setserver">⚙️ Ganti Server</a>' : ''}</div>
+      <div class="c mu"><a href="#" data-go="home">← Kembali ke Beranda</a></div>
     </div>
     ${sponsor()}
   </div>`,
@@ -1468,55 +1473,28 @@ function closeModal() {
 }
 
 async function openGoogleModal() {
-  // Segarkan konfigurasi agar perubahan .env langsung terbaca tanpa perlu muat ulang halaman
   try {
     const cfg = await api('/config');
     S.googleClientId = cfg.googleClientId || '';
   } catch {}
 
   if (!S.googleClientId) {
-    openModal(`
-      <div class="col" style="gap:10px">
-        <div class="row"><b class="sp" style="font-size:16px">Aktifkan Login Akun Google Asli</b><button class="ghost xs" id="gm-x">✕</button></div>
-        <div class="mu" style="color:var(--tx2)">Agar popup langsung menampilkan <b>akun Google yang sedang login di browser/HP Anda</b>, masukkan <b>Google OAuth Client ID</b> pada file <code>.env</code> di folder proyek:</div>
-        <div class="card col" style="gap:6px;background:var(--bg2);font-size:12.5px">
-          <div><b>1.</b> Buka <a href="https://console.cloud.google.com/apis/credentials" target="_blank">Google Cloud Console → Credentials ↗</a></div>
-          <div><b>2.</b> Buat <b>OAuth Client ID → Web application</b>, lalu tambahkan Authorized JavaScript origin: <code>${esc(location.origin)}</code></div>
-          <div><b>3.</b> Salin Client ID (<code>xxx.apps.googleusercontent.com</code>) lalu tempel ke file <code>.env</code> pada baris <code>GOOGLE_CLIENT_ID=...</code></div>
-        </div>
-        <button class="full" id="gm-ok">Saya Mengerti</button>
-      </div>
-    `);
-    document.getElementById('gm-x').onclick = document.getElementById('gm-ok').onclick = closeModal;
+    toast('Login Google belum dikonfigurasi di server');
     return;
   }
 
-  if (!window.google?.accounts?.oauth2) {
-    toast('Memuat layanan Google Sign-In, coba klik sekali lagi...');
-    return;
-  }
-
-  const client = google.accounts.oauth2.initTokenClient({
-    client_id: S.googleClientId,
-    scope: 'openid email profile',
-    prompt: 'select_account',
-    callback: async resp => {
-      if (resp.error || !resp.access_token) {
-        toast('Login Google dibatalkan');
-        return;
-      }
-      try {
-        const r = await api('/google', 'POST', { accessToken: resp.access_token });
-        S.token = r.token; S.user = r.user;
-        localStorage.setItem('token', r.token);
-        toast(`Masuk sebagai ${r.user.name}`);
-        await afterAuth();
-      } catch (e) {
-        toast(e.message);
-      }
+  if (IS_APP) {
+    const url = `${BASE}/api/google/start?source=apk`;
+    if (window.KwtNative?.openExternal) {
+      window.KwtNative.openExternal(url);
+    } else {
+      window.open(url, '_system');
     }
-  });
-  client.requestAccessToken();
+    return;
+  }
+
+  // Pada Web (PC & HP): gunakan alur Redirect OAuth penuh (tidak pernah stuck di popup)
+  location.href = `${BASE}/api/google/start?source=web`;
 }
 
 // ---------------- ACTIONS ----------------
@@ -1531,7 +1509,6 @@ function keepSignup() {
 
 const actions = {
   logout: () => doLogout(),
-  setserver: () => renderServerSetup(),
   cat: t => { S.catFilter = t.dataset.v; render(); },
   sort: t => { S.sort = t.dataset.v; render(); },
   clrsearch: () => { S.search = ''; render(); },
