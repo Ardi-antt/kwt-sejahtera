@@ -36,8 +36,10 @@ body{
   background:var(--bg);
   color:var(--tx);
   -webkit-font-smoothing:antialiased;
+  text-rendering:optimizeLegibility;
   overflow-x:hidden;
 }
+.p-price,.stat b,.mini-stat b,.stepper .val,td,#ctime,.badge,.bub .meta,.receipt-box{font-variant-numeric:tabular-nums}
 ::-webkit-scrollbar{width:5px;height:5px}
 ::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:99px}
 ::-webkit-scrollbar-track{background:transparent}
@@ -107,7 +109,8 @@ button.blue{background:linear-gradient(135deg,#3b82f6,#2563eb);box-shadow:0 4px 
 button.sm{padding:7px 11px;font-size:12.5px;border-radius:10px}
 button.xs{padding:5px 9px;font-size:11.5px;border-radius:8px}
 button.full{width:100%}
-button.icon-btn{width:40px;height:40px;padding:0;border-radius:12px;flex:none}
+button.icon-btn{width:38px;height:38px;padding:0;border-radius:11px;flex:none}
+button.icon-btn svg{width:19px;height:19px;flex:none}
 
 /* Fluid Adaptive Layout Shell (auto-fits every device width & height) */
 #app{width:100%;height:100%;height:100dvh}
