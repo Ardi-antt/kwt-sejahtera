@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
 const DB_FILE = process.env.DB_FILE || path.join(__dirname, 'data', 'db.json');
 const PUBLIC = path.join(__dirname, 'public');
-const KWT_COORD = { lat: -5.1150, lng: 105.3090, label: 'Sekretariat KWT Sejahtera, Dusun Cepaka' };
+const KWT_COORD = { lat: -5.111977, lng: 105.345115, label: 'Sekretariat KWT Sejahtera, Dusun Cepaka' };
 function getEnv(key) {
   if (process.env[key]) return String(process.env[key]).trim();
   try {

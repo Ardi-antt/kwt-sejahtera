@@ -16,7 +16,7 @@ const S = {
   chat: null,
   unread: 0,
   notifSeen: +localStorage.getItem('notifSeen') || 0,
-  kwt: { lat: -5.115, lng: 105.309, label: 'Sekretariat KWT Sejahtera, Dusun Cepaka' },
+  kwt: { lat: -5.111977, lng: 105.345115, label: 'Sekretariat KWT Sejahtera, Dusun Cepaka' },
   googleClientId: '',
   typing: null,
   typingBy: {},
@@ -198,7 +198,7 @@ function hav(a, b, c, d) {
   return +(2 * 6371 * Math.asin(Math.sqrt(h))).toFixed(1);
 }
 const PRESET_LOCS = [
-  { label: 'Area Dusun Cepaka (Sekitar KWT)', addr: 'Dusun Cepaka', lat: -5.1150, lng: 105.3090 }
+  { label: 'Area Dusun Cepaka (Sekitar KWT)', addr: 'Dusun Cepaka', lat: -5.111977, lng: 105.345115 }
 ];
 
 // ---------------- BOOT & AUTH ----------------
