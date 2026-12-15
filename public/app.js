@@ -351,6 +351,91 @@ const PRESET_LOCS = [
   { label: 'Area Dusun Cepaka (Sekitar KWT)', addr: 'Dusun Cepaka', lat: -5.111977, lng: 105.345115 }
 ];
 
+// ---------------- INTERACTIVE MAP PICKER & ROAD DISTANCE ----------------
+let _lfPromise = null, _epMap = null, _epPin = null;
+function loadLeaflet() {
+  if (window.L) return Promise.resolve(window.L);
+  if (_lfPromise) return _lfPromise;
+  _lfPromise = new Promise((resolve, reject) => {
+    const css = document.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.min.css';
+    document.head.appendChild(css);
+    const sc = document.createElement('script');
+    sc.src = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.min.js';
+    sc.onload = () => resolve(window.L);
+    sc.onerror = () => { _lfPromise = null; reject(new Error('Leaflet gagal dimuat')); };
+    document.head.appendChild(sc);
+  });
+  return _lfPromise;
+}
+
+let _distTimer = null;
+function updateEpDist(lat, lng, known) {
+  const el = document.getElementById('ep-dist');
+  if (!el || isNaN(lat) || isNaN(lng)) return;
+  const show = (km, fee, src) => {
+    if (!document.contains(el)) return;
+    el.innerHTML = `<span class="pill b">Jarak ${src === 'jalan' ? 'jalan ' : '±'}${km} km</span><span class="pill">Ongkir ${rp(fee)}</span><button type="button" class="xs sec" data-act="openmap" data-lat="${lat}" data-lng="${lng}">🗺️ Buka GMap ↗</button>`;
+  };
+  if (known) { show(known.km, known.fee, known.source); return; }
+  const est = hav(S.kwt.lat, S.kwt.lng, lat, lng);
+  show(est, fee_(est), 'garis_lurus');
+  clearTimeout(_distTimer);
+  _distTimer = setTimeout(() => {
+    api(`/map/distance?lat=${lat}&lng=${lng}`).then(r => {
+      S.routeDist = { key: `${lat},${lng}`, ...r };
+      show(r.km, r.fee, r.source);
+    }).catch(() => 0);
+  }, 350);
+}
+
+function moveEditPin(lat, lng, known) {
+  const la = +(+lat).toFixed(6), lo = +(+lng).toFixed(6);
+  if (isNaN(la) || isNaN(lo)) return;
+  const iLa = document.getElementById('ep-lat'), iLo = document.getElementById('ep-lng');
+  if (iLa) iLa.value = la;
+  if (iLo) iLo.value = lo;
+  if (_epMap && _epPin) {
+    _epPin.setLatLng([la, lo]);
+    _epMap.setView([la, lo], Math.max(_epMap.getZoom(), 15));
+  } else {
+    initEditMap(la, lo);
+  }
+  updateEpDist(la, lo, known);
+}
+
+async function initEditMap(lat, lng) {
+  const wrap = document.getElementById('ep-mapwrap');
+  if (!wrap) return;
+  const la = lat != null && !isNaN(+lat) ? +lat : S.kwt.lat;
+  const lo = lng != null && !isNaN(+lng) ? +lng : S.kwt.lng;
+  if (_epMap) { try { _epMap.remove(); } catch {} _epMap = null; _epPin = null; }
+  try {
+    const L = await loadLeaflet();
+    if (!document.contains(wrap)) return;
+    wrap.innerHTML = '<div id="ep-map" class="map-picker"></div><div class="mu" style="font-size:11.5px;margin-top:4px">Ketuk peta atau geser pin biru untuk menentukan titik rumah Anda dengan akurat.</div>';
+    const box = document.getElementById('ep-map');
+    _epMap = L.map(box, { zoomControl: true, attributionControl: false }).setView([la, lo], 15);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(_epMap);
+    // Titik KWT Sejahtera (hijau)
+    L.circleMarker([S.kwt.lat, S.kwt.lng], { radius: 7, color: '#047857', fillColor: '#10b981', fillOpacity: 0.9, weight: 2 })
+      .addTo(_epMap).bindTooltip('KWT Sejahtera');
+    _epPin = L.marker([la, lo], { draggable: true }).addTo(_epMap);
+    _epPin.on('dragend', () => {
+      const p = _epPin.getLatLng();
+      moveEditPin(p.lat, p.lng);
+    });
+    _epMap.on('click', ev => moveEditPin(ev.latlng.lat, ev.latlng.lng));
+    setTimeout(() => _epMap && _epMap.invalidateSize(), 150);
+    if (lat != null && !isNaN(+lat)) updateEpDist(la, lo);
+  } catch {
+    if (document.contains(wrap)) {
+      wrap.innerHTML = `<iframe class="map" src="https://maps.google.com/maps?q=${la},${lo}&z=16&output=embed"></iframe>`;
+    }
+  }
+}
+
 // ---------------- BOOT & AUTH ----------------
 window.__onNativeAuth = async (token, err) => {
   if (err) { toast(decodeURIComponent(err).replace(/_/g, ' ')); return; }
@@ -678,7 +763,7 @@ document.addEventListener('click', async e => {
   if (fn) {
     e.stopPropagation();
     if (t.dataset.busy) return;
-    const spinActs = ['login', 'sendotp', 'verifyotp', 'signup', 'sendreset', 'confirmreset', 'submitorder', 'uploadproof', 'saveprofile', 'addkas', 'submitrate', 'pickavatar', 'cam', 'media'];
+    const spinActs = ['login', 'sendotp', 'verifyotp', 'signup', 'sendreset', 'confirmreset', 'submitorder', 'uploadproof', 'saveprofile', 'addkas', 'submitrate', 'pickavatar', 'cam', 'media', 'resolvelink'];
     const showSpin = t.tagName === 'BUTTON' && spinActs.includes(t.dataset.act);
     const origHtml = showSpin ? t.innerHTML : null;
     t.dataset.busy = '1';
@@ -706,11 +791,10 @@ document.addEventListener('input', e => {
 window.addEventListener('change', e => {
   const t = e.target;
   if (t.dataset?.act === 'setstatus' || t.dataset?.act === 'orderchg') actions[t.dataset.act](t).catch(er => toast(er.message));
-  if (t.dataset?.act === 'parselink') actions.parselink(t);
+  if (t.dataset?.act === 'parselink') actions.resolvelink().catch(er => toast(er.message));
   if (t.id === 'ep-lat' || t.id === 'ep-lng') {
     const la = v('ep-lat').trim(), lo = v('ep-lng').trim();
-    const mw = document.getElementById('ep-mapwrap');
-    if (mw && la && lo && !isNaN(+la) && !isNaN(+lo)) mw.innerHTML = `<iframe class="map" src="https://maps.google.com/maps?q=${la},${lo}&z=16&output=embed"></iframe>`;
+    if (la && lo && !isNaN(+la) && !isNaN(+lo)) moveEditPin(+la, +lo);
   }
 });
 
@@ -1133,8 +1217,11 @@ screens.orderForm = () => {
   const delivery = d.delivery || 'ambil';
   const qty = !fromCart ? Math.min(p.stock || 1, Math.max(1, d.qty || 1)) : 1;
   const payment = d.payment || 'tunai';
-  const km = delivery === 'diantar' && u.lat != null ? hav(S.kwt.lat, S.kwt.lng, u.lat, u.lng) : 0;
-  const fee = delivery === 'ambil' ? 0 : fee_(km);
+  const dKey = u.lat != null && u.lng != null ? `${u.lat},${u.lng}` : '';
+  const cachedDist = S.routeDist && S.routeDist.key === dKey ? S.routeDist : null;
+  const km = delivery === 'diantar' && u.lat != null ? (cachedDist ? cachedDist.km : hav(S.kwt.lat, S.kwt.lng, u.lat, u.lng)) : 0;
+  const distSrc = cachedDist?.source || 'garis_lurus';
+  const fee = delivery === 'ambil' ? 0 : (cachedDist ? cachedDist.fee : fee_(km));
   const subtotal = fromCart ? cItems.reduce((a, x) => a + x.p.price * x.qty, 0) : p.price * qty;
   const total = subtotal + fee;
 
@@ -1179,7 +1266,11 @@ screens.orderForm = () => {
             <div class="mu" style="margin-top:3px;color:var(--tx2)">${esc(u.address || 'Alamat belum diisi')}</div>
             ${u.lat != null
               ? `<iframe class="map" style="margin-top:8px" src="https://maps.google.com/maps?q=${u.lat},${u.lng}&z=16&output=embed"></iframe>
-                 <div class="row" style="margin-top:6px"><span class="pill b">Jarak ±${km} km</span><span class="pill">Ongkir ${rp(fee)}</span></div>`
+                 <div class="row" style="margin-top:6px;flex-wrap:wrap" id="o-dist-row">
+                   <span class="pill b" id="o-dist-pill">Jarak ${distSrc === 'jalan' ? 'jalan ' : '±'}${km} km</span>
+                   <span class="pill" id="o-fee-pill">Ongkir ${rp(fee)}</span>
+                   <button type="button" class="xs sec" data-act="openmap" data-lat="${u.lat}" data-lng="${u.lng}">🗺️ Cek Rute ↗</button>
+                 </div>`
               : '<div class="err" style="margin-top:6px">Titik lokasi GMap belum diatur.</div><button type="button" class="sm full" style="margin-top:6px" data-act="editaddr">📍 Atur Alamat &amp; Titik GMap Sekarang</button>'}
           </div>
           <div class="mu" style="font-size:11.5px">Tarif: 0–1 km Rp 2.000 • &gt;1–3 km Rp 5.000 • &gt;3–5 km Rp 8.000 • &gt;5 km +Rp 2.000/km</div>
@@ -1200,12 +1291,24 @@ screens.orderForm = () => {
 
       <div class="card col" style="gap:6px">
         <div class="row"><span class="mu sp">Subtotal</span><span>${rp(subtotal)}</span></div>
-        <div class="row"><span class="mu sp">Ongkos Kirim</span><span>${rp(fee)}</span></div>
-        <div class="row b" style="font-size:17px;padding-top:4px;border-top:1px solid var(--bd)"><span class="sp">Total</span><span style="color:var(--pl)">${rp(total)}</span></div>
+        <div class="row"><span class="mu sp">Ongkos Kirim</span><span id="o-fee-val">${rp(fee)}</span></div>
+        <div class="row b" style="font-size:17px;padding-top:4px;border-top:1px solid var(--bd)"><span class="sp">Total</span><span id="o-tot-val" style="color:var(--pl)">${rp(total)}</span></div>
         <div class="err" id="oerr"></div>
         <button class="full" data-act="submitorder">✓ Konfirmasi Pesanan</button>
       </div>
-    `
+    `,
+    after() {
+      if (delivery === 'diantar' && u.lat != null && !cachedDist) {
+        api(`/map/distance?lat=${u.lat}&lng=${u.lng}`).then(r => {
+          S.routeDist = { key: dKey, ...r };
+          const dp = document.getElementById('o-dist-pill'), fp = document.getElementById('o-fee-pill'), fv = document.getElementById('o-fee-val'), tv = document.getElementById('o-tot-val');
+          if (dp) dp.textContent = `Jarak ${r.source === 'jalan' ? 'jalan ' : '±'}${r.km} km`;
+          if (fp) fp.textContent = `Ongkir ${rp(r.fee)}`;
+          if (fv) fv.textContent = rp(r.fee);
+          if (tv) tv.textContent = rp(subtotal + r.fee);
+        }).catch(() => 0);
+      }
+    }
   };
 };
 
@@ -1231,16 +1334,23 @@ screens.editprofil = () => {
       <div class="tabs">
         ${PRESET_LOCS.map((l, idx) => `<button type="button" class="xs sec" data-act="presetloc" data-i="${idx}">📍 ${esc(l.label)}</button>`).join('')}
       </div>
-      <div class="row" style="margin-top:6px">
+      <button type="button" class="sec sm" data-act="mylocation">🎯 Deteksi Lokasi GPS Saya</button>
+      <div class="row" style="gap:6px">
+        <input id="ep-link" placeholder="Tempel link Google Maps (maps.app.goo.gl / koordinat)" data-act="parselink">
+        <button type="button" class="sm blue" data-act="resolvelink" style="flex:none">Baca</button>
+      </div>
+      <div id="ep-mapwrap"></div>
+      <div class="row" id="ep-dist" style="gap:6px;flex-wrap:wrap"></div>
+      <div class="row" style="margin-top:2px">
         <input id="ep-lat" placeholder="Latitude" value="${u.lat ?? ''}">
         <input id="ep-lng" placeholder="Longitude" value="${u.lng ?? ''}">
       </div>
-      <button type="button" class="sec sm" data-act="mylocation">🎯 Deteksi Lokasi GPS Saya</button>
-      <input id="ep-link" placeholder="Atau tempel link / koordinat Google Maps" data-act="parselink">
-      <div id="ep-mapwrap">${u.lat != null ? `<iframe class="map" src="https://maps.google.com/maps?q=${u.lat},${u.lng}&z=16&output=embed"></iframe>` : ''}</div>
       <div class="err" id="eperr"></div>
       <button class="full" data-act="saveprofile">💾 Simpan Perubahan</button>
-    </div>`
+    </div>`,
+    after() {
+      initEditMap(u.lat, u.lng);
+    }
   };
 };
 
@@ -1505,7 +1615,7 @@ const adminOrders = () => {
               ? `<span class="pill">✓ Bukti QRIS terkirim</span><button type="button" class="xs sec" data-act="viewproof" data-id="${o.id}">🖼️ Lihat Bukti QRIS</button>`
               : `<span class="pill y">⏳ Belum upload bukti QRIS</span>`}
           </div>` : ''}
-          ${o.lat != null ? `<a target="_blank" href="https://maps.google.com/?q=${o.lat},${o.lng}" style="font-size:12.5px">📍 Buka titik lokasi di Google Maps ↗</a>` : ''}
+          ${o.lat != null ? `<button type="button" class="xs sec" style="width:fit-content" data-act="openmap" data-lat="${o.lat}" data-lng="${o.lng}">📍 Buka Rute di Google Maps ↗</button>` : ''}
           <div class="row" style="gap:6px;flex-wrap:wrap">
             <select class="sp" style="min-width:160px;padding:8px 10px" data-act="setstatus" data-id="${o.id}">
               ${STAT.map(s => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}
@@ -2296,28 +2406,29 @@ const actions = {
     const l = PRESET_LOCS[+t.dataset.i];
     if (!l) return;
     document.getElementById('ep-ad').value = l.addr;
-    document.getElementById('ep-lat').value = l.lat;
-    document.getElementById('ep-lng').value = l.lng;
-    document.getElementById('ep-mapwrap').innerHTML = `<iframe class="map" src="https://maps.google.com/maps?q=${l.lat},${l.lng}&z=16&output=embed"></iframe>`;
+    moveEditPin(l.lat, l.lng);
     toast('Titik lokasi terpilih');
   },
   mylocation: () => navigator.geolocation
     ? navigator.geolocation.getCurrentPosition(p => {
-        const lat = p.coords.latitude.toFixed(6), lng = p.coords.longitude.toFixed(6);
-        document.getElementById('ep-lat').value = lat;
-        document.getElementById('ep-lng').value = lng;
-        document.getElementById('ep-mapwrap').innerHTML = `<iframe class="map" src="https://maps.google.com/maps?q=${lat},${lng}&z=16&output=embed"></iframe>`;
+        moveEditPin(p.coords.latitude, p.coords.longitude);
         toast('Lokasi GPS berhasil dideteksi');
-      }, () => toast('Izin lokasi ditolak — gunakan preset atau tempel link GMap'))
+      }, () => toast('Izin lokasi ditolak — geser pin peta atau tempel link GMap'), { enableHighAccuracy: true, timeout: 10000 })
     : toast('GPS tidak didukung browser'),
-  parselink: t => {
-    const m = t.value.match(/(-?\d+\.\d+),\s*(-?\d+\.\d+)/);
-    if (m) {
-      document.getElementById('ep-lat').value = m[1];
-      document.getElementById('ep-lng').value = m[2];
-      document.getElementById('ep-mapwrap').innerHTML = `<iframe class="map" src="https://maps.google.com/maps?q=${m[1]},${m[2]}&z=16&output=embed"></iframe>`;
-      toast('Koordinat Google Maps terbaca');
-    }
+  async resolvelink() {
+    const raw = v('ep-link').trim();
+    if (!raw) return toast('Tempel link atau koordinat Google Maps terlebih dahulu');
+    const r = await api('/map/resolve', 'POST', { input: raw });
+    S.routeDist = { key: `${r.lat},${r.lng}`, km: r.km, fee: r.fee, source: r.source };
+    moveEditPin(r.lat, r.lng, r);
+    toast(`Titik Google Maps terbaca (${r.source === 'jalan' ? 'jarak jalan ' : '±'}${r.km} km)`);
+  },
+  openmap: t => {
+    const la = t.dataset.lat, lo = t.dataset.lng;
+    if (la == null || lo == null) return;
+    const url = `https://www.google.com/maps/dir/?api=1&origin=${S.kwt.lat},${S.kwt.lng}&destination=${la},${lo}`;
+    if (IS_APP && window.KwtNative?.openExternal) window.KwtNative.openExternal(url);
+    else window.open(url, '_blank', 'noopener');
   },
   async saveprofile() {
     const lat = v('ep-lat'), lng = v('ep-lng');

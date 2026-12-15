@@ -615,6 +615,7 @@ tr:last-child td{border-bottom:0}
 #toast.show{opacity:1}
 
 iframe.map{width:100%;height:clamp(150px,24vh,210px);border:1px solid var(--bd);border-radius:13px;background:var(--bg2)}
+.map-picker{width:100%;height:215px;border:1px solid var(--bd);border-radius:13px;background:var(--bg2);overflow:hidden;z-index:1}
 
 /* Star Rating */
 .star-picker{display:flex;justify-content:center;gap:6px;padding:6px 0}

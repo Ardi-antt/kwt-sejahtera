@@ -181,6 +181,69 @@ function haversine(a, b, c, d) {
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(t(a)) * Math.cos(t(c)) * Math.sin(dLng / 2) ** 2;
   return +(2 * R * Math.asin(Math.sqrt(h))).toFixed(1);
 }
+function extractCoords(raw) {
+  const s = String(raw || '');
+  const patterns = [
+    /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/,
+    /[?&](?:q|ll|destination)=(-?\d+\.\d+)(?:%2C|,)\s*(-?\d+\.\d+)/i,
+    /@(-?\d+\.\d+),(-?\d+\.\d+)/,
+    /(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/
+  ];
+  for (const re of patterns) {
+    const m = s.match(re);
+    if (m) {
+      const lat = +m[1], lng = +m[2];
+      if (lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) return { lat: +lat.toFixed(6), lng: +lng.toFixed(6) };
+    }
+  }
+  return null;
+}
+async function resolveGoogleMapInput(input) {
+  const direct = extractCoords(input);
+  if (direct) return direct;
+  const um = String(input || '').match(/https?:\/\/[^\s]+/i);
+  if (!um) return null;
+  let cur = um[0];
+  const ALLOWED = new Set(['maps.app.goo.gl', 'goo.gl', 'maps.google.com', 'www.google.com', 'google.com', 'm.google.com']);
+  for (let hop = 0; hop < 6; hop++) {
+    let parsed;
+    try { parsed = new URL(cur); } catch { return null; }
+    if (!['https:', 'http:'].includes(parsed.protocol) || !ALLOWED.has(parsed.hostname.toLowerCase())) return null;
+    const ac = new AbortController();
+    const tm = setTimeout(() => ac.abort(), 5000);
+    let r;
+    try {
+      r = await fetch(cur, { method: 'GET', redirect: 'manual', headers: { 'User-Agent': 'Mozilla/5.0' }, signal: ac.signal });
+    } catch { return null; } finally { clearTimeout(tm); }
+    const loc = r.headers.get('location');
+    if (loc) {
+      const next = new URL(loc, cur).toString();
+      const found = extractCoords(next);
+      if (found) return found;
+      cur = next;
+      continue;
+    }
+    const text = await r.text().catch(() => '');
+    return extractCoords(cur) || extractCoords(text);
+  }
+  return null;
+}
+async function routeDistance(lat, lng) {
+  const straight = haversine(KWT_COORD.lat, KWT_COORD.lng, lat, lng);
+  if (straight < 0.05) return { km: 0, source: 'jalan' };
+  const ac = new AbortController();
+  const tm = setTimeout(() => ac.abort(), 3500);
+  try {
+    const u = `https://router.project-osrm.org/route/v1/driving/${KWT_COORD.lng},${KWT_COORD.lat};${lng},${lat}?overview=false`;
+    const r = await fetch(u, { signal: ac.signal });
+    const j = await r.json().catch(() => null);
+    const distM = j?.routes?.[0]?.distance;
+    if (typeof distM === 'number' && distM >= 0) {
+      return { km: +(distM / 1000).toFixed(1), source: 'jalan' };
+    }
+  } catch {} finally { clearTimeout(tm); }
+  return { km: straight, source: 'garis_lurus' };
+}
 function deliveryFee(type, km) {
   if (type === 'ambil') return 0;
   if (km <= 1) return 2000;
@@ -407,6 +470,18 @@ async function api(req, res, url) {
       qris: { image: q.qrisImage || '', name: q.qrisName || 'KWT Sejahtera Cepaka' }
     });
   }
+  if (route === 'POST /api/map/resolve') {
+    const pt = await resolveGoogleMapInput(body.input);
+    if (!pt) return send(res, 400, { error: 'Link / koordinat Google Maps tidak terbaca. Pastikan link valid.' });
+    const dist = await routeDistance(pt.lat, pt.lng);
+    return send(res, 200, { ...pt, km: dist.km, source: dist.source, fee: deliveryFee('diantar', dist.km) });
+  }
+  if (route === 'GET /api/map/distance') {
+    const lat = +url.searchParams.get('lat'), lng = +url.searchParams.get('lng');
+    if (isNaN(lat) || isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return send(res, 400, { error: 'Koordinat tidak valid' });
+    const dist = await routeDistance(lat, lng);
+    return send(res, 200, { km: dist.km, source: dist.source, fee: deliveryFee('diantar', dist.km) });
+  }
   if (route === 'PUT /api/qris') {
     if (!needAdmin()) return;
     const image = body.image === '' ? '' : String(body.image || '');
@@ -486,7 +561,8 @@ async function api(req, res, url) {
     let distanceKm = 0;
     if (delivery === 'diantar') {
       if (body.lat == null || body.lng == null) return send(res, 400, { error: 'Pilih titik lokasi pengantaran' });
-      distanceKm = haversine(KWT_COORD.lat, KWT_COORD.lng, +body.lat, +body.lng);
+      const dist = await routeDistance(+body.lat, +body.lng);
+      distanceKm = dist.km;
     }
     const fee = deliveryFee(delivery, distanceKm);
     const subtotal = lineItems.reduce((a, x) => a + x.price * x.qty, 0);
