@@ -57,7 +57,7 @@ input:focus,select:focus,textarea:focus{
 input::placeholder,textarea::placeholder{color:#94a3b8}
 input:disabled{background:#f1f5f9;color:var(--mu)}
 select option{background:#ffffff;color:var(--tx)}
-textarea{resize:vertical}
+textarea{resize:none}
 label{display:block;font-size:13px;font-weight:600;color:var(--tx2);margin:10px 0 5px}
 a{color:var(--pd);text-decoration:none}
 a:hover{text-decoration:underline}

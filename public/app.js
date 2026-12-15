@@ -1210,7 +1210,7 @@ screens.editprofil = () => {
       <label>Nama Lengkap</label><input id="ep-nm" value="${esc(u.name)}">
       <label>No. HP / WhatsApp</label><input id="ep-ph" value="${esc(u.phone)}" placeholder="08xx-xxxx-xxxx">
       <label>Email</label><input id="ep-em" type="email" value="${esc(u.email)}">
-      <label>Alamat Pemesanan</label><textarea id="ep-ad" rows="2" placeholder="Nama jalan, RT/RW, patokan rumah...">${esc(u.address)}</textarea>
+      <label>Alamat Pemesanan</label><textarea id="ep-ad" rows="2" spellcheck="false" placeholder="Nama jalan, RT/RW, patokan rumah...">${esc(u.address)}</textarea>
 
       <label>Titik Lokasi Google Maps</label>
       <div class="tabs">
