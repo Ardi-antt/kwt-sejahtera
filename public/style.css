@@ -401,10 +401,10 @@ body.admin .nav button{font-size:10.5px}
 }
 .sponsor.sm{padding:5px 12px;gap:8px;font-size:11px}
 .sponsor img{
-  width:22px;height:22px;border-radius:50%;object-fit:contain;background:#fff;
-  padding:1px;border:1px solid var(--bd);pointer-events:none;
+  width:24px;height:24px;border-radius:50%;object-fit:contain;background:#fff;
+  padding:2px;border:1px solid var(--bd);pointer-events:none;flex:none;
 }
-.sponsor.sm img{width:19px;height:19px}
+.sponsor.sm img{width:21px;height:21px}
 
 /* Auth Screens with Safe Area */
 .auth-wrap{

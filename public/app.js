@@ -337,8 +337,8 @@ const stCls = s => ({
 
 const sponsor = (size = '') => `<div class="sponsor ${size}">
   <span>Disponsori oleh:</span>
-  <img src="${img('/img/sponsor-kaditrack.jpg')}" alt="Kaditrack Sejahtera" title="Kaditrack Sejahtera">
-  <img src="${img('/img/sponsor-ummetro.png')}" alt="UM Metro" title="Universitas Muhammadiyah Metro">
+  <img src="${img('/img/sponsor-kaditrack.png?v=27')}" alt="Kaditrack Sejahtera" title="Kaditrack Sejahtera">
+  <img src="${img('/img/sponsor-ummetro.png?v=27')}" alt="UM Metro" title="Universitas Muhammadiyah Metro">
 </div>`;
 
 const fee_ = km => km <= 1 ? 2000 : km <= 3 ? 5000 : km <= 5 ? 8000 : 8000 + Math.ceil(km - 5) * 2000;
