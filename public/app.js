@@ -647,7 +647,7 @@ function softRender() {
 
 function doLogout(silent) {
   if (S.token && !silent) api('/logout', 'POST').catch(() => 0);
-  if (S.call) endCallUI();
+  if (S.call) endCallUI('silent');
   closeModal();
   const lb = document.getElementById('lightbox');
   if (lb) lb.innerHTML = '';
@@ -2050,6 +2050,43 @@ function playRingbackPulse() {
     osc.stop(now + 1.02);
   } catch {}
 }
+// Efek suara pendek sintetis (tanpa file MP3, jalan di Web & APK)
+function playCallTone(steps) {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ctx = new AC();
+    if (ctx.state === 'suspended') ctx.resume().catch(() => 0);
+    const base = ctx.currentTime;
+    let endAt = 0;
+    for (const [freq, start, dur, vol = 0.14] of steps) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, base + start);
+      g.gain.setValueAtTime(0.0001, base + start);
+      g.gain.linearRampToValueAtTime(vol, base + start + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, base + start + dur);
+      osc.connect(g); g.connect(ctx.destination);
+      osc.start(base + start);
+      osc.stop(base + start + dur + 0.02);
+      if (start + dur > endAt) endAt = start + dur;
+    }
+    setTimeout(() => { try { ctx.close(); } catch {} }, Math.round((endAt + 0.25) * 1000));
+  } catch {}
+}
+// Suara angkat / tersambung (nada naik lembut C5 -> G5)
+function playCallConnectTone() {
+  playCallTone([[523.25, 0, 0.1, 0.12], [783.99, 0.09, 0.14, 0.13]]);
+}
+// Suara matikan / ditolak (nada turun khas telepon)
+function playCallEndTone(reason) {
+  if (reason === 'rejected' || reason === 'missed') {
+    playCallTone([[480, 0, 0.11, 0.14], [380, 0.12, 0.11, 0.13], [300, 0.24, 0.16, 0.12]]);
+  } else {
+    playCallTone([[480, 0, 0.12, 0.14], [360, 0.13, 0.18, 0.13]]);
+  }
+}
 function startRingbackTone() {
   stopCallAlert();
   playRingbackPulse();
@@ -2273,13 +2310,14 @@ function onCallEvent(d) {
   } else if (d.action === 'answered') {
     stopCallAlert();
     if (S.call) {
+      if (!S.call.connectTonePlayed) { S.call.connectTonePlayed = true; playCallConnectTone(); }
       S.call.state = 'active';
       try { window.KwtNative?.startCallAudio?.(); } catch {}
       startTimer(); drawCall();
       if (S.call.role === 'caller') ensureRTC(true);
     }
   } else if (d.action === 'signal') handleSignal(d.signal);
-  else if (d.action === 'ended') endCallUI();
+  else if (d.action === 'ended') endCallUI(d.result);
 }
 // Satu koneksi WebRTC saja per panggilan (mencegah balapan saat dialog izin masih terbuka)
 function ensureRTC(offerer) {
@@ -2424,8 +2462,10 @@ function drawCall() {
     </div>
   `;
 }
-function endCallUI() {
+function endCallUI(reason) {
+  const hadCall = !!S.call;
   stopCallAlert();
+  if (hadCall && reason !== 'silent') playCallEndTone(reason);
   clearInterval(callTimer);
   localStream && localStream.getTracks().forEach(t => t.stop());
   localStream = null;
@@ -2924,6 +2964,7 @@ const actions = {
     if (!S.call) return;
     stopCallAlert();
     ensureAudioCtx();
+    if (!S.call.connectTonePlayed) { S.call.connectTonePlayed = true; playCallConnectTone(); }
     S.call.state = 'active';
     try { window.KwtNative?.startCallAudio?.(); } catch {}
     ensureRTC(false); // dialog izin mikrofon muncul tepat saat tombol Angkat ditekan
