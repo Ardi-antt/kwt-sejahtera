@@ -132,8 +132,14 @@ function save() {
 const clients = new Set(); // { res, userId, role }
 function emit(event, data, { toUser, toAdmins } = {}) {
   const payload = `event: ${event}\ndata: ${JSON.stringify(data || {})}\n\n`;
-  for (const c of clients) {
-    if ((toUser && c.userId === toUser) || (toAdmins && c.role === 'admin') || (!toUser && !toAdmins)) c.res.write(payload);
+  for (const c of [...clients]) {
+    if (!((toUser && c.userId === toUser) || (toAdmins && c.role === 'admin') || (!toUser && !toAdmins))) continue;
+    try {
+      if (c.res.writableEnded || c.res.destroyed) { clients.delete(c); continue; }
+      c.res.write(payload);
+    } catch {
+      clients.delete(c);
+    }
   }
 }
 const calls = {}; // customerId -> { from:'admin'|'customer', status:'ringing'|'active', startedAt }
@@ -502,8 +508,16 @@ async function api(req, res, url) {
     res.write('retry: 2000\n\n');
     const c = { res, userId: me ? me.id : null, role: me ? me.role : 'guest' };
     clients.add(c);
-    const ping = setInterval(() => res.write(': ping\n\n'), 25000);
+    const ping = setInterval(() => {
+      try {
+        if (res.writableEnded || res.destroyed) { clearInterval(ping); clients.delete(c); return; }
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(ping); clients.delete(c);
+      }
+    }, 25000);
     req.on('close', () => { clearInterval(ping); clients.delete(c); });
+    res.on('error', () => { clearInterval(ping); clients.delete(c); });
     return;
   }
 
@@ -742,6 +756,22 @@ async function api(req, res, url) {
   }
 
   // ---- TELEPON (signaling terisolasi per customerId) ----
+  if (route === 'GET /api/call/active') {
+    if (!needAuth()) return;
+    if (me.role === 'admin') {
+      for (const [cid, c] of Object.entries(calls)) {
+        if (c.status === 'ringing' && c.from === 'customer') {
+          return send(res, 200, { call: { customerId: cid, from: c.from, status: c.status, customer: pub(db.users.find(u => u.id === cid)) } });
+        }
+      }
+      return send(res, 200, { call: null });
+    }
+    const c = calls[me.id];
+    if (c && c.status === 'ringing' && c.from === 'admin') {
+      return send(res, 200, { call: { customerId: me.id, from: c.from, status: c.status, customer: pub(me) } });
+    }
+    return send(res, 200, { call: null });
+  }
   if (route === 'POST /api/call/start') {
     if (!needAuth()) return;
     const cid = me.role === 'admin' ? body.customerId : me.id;

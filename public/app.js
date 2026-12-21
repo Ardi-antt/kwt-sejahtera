@@ -610,12 +610,17 @@ function connectSSE() {
     if (isAdmin() && S.screen === 'achats') softRender();
   });
   S.es.addEventListener('call', e => { if (S.user) onCallEvent(JSON.parse(e.data)); });
+  S.es.addEventListener('open', () => { if (S.user) checkActiveCall(); });
   S.es.addEventListener('config', e => {
     const d = JSON.parse(e.data || '{}');
     if (d.qris) S.qris = d.qris;
     softRender();
   });
+  if (S.user) checkActiveCall();
 }
+
+window.__onAppResume = () => { if (S.user) checkActiveCall(); };
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.user) checkActiveCall(); });
 
 window.addEventListener('offline', () => { S.online = false; softRender(); });
 window.addEventListener('online', () => {
@@ -1926,7 +1931,86 @@ async function sendMsg(extra = {}) {
 // ---------------- TELEPON (WebRTC + Signaling Privat + Profil Speaker/Earpiece) ----------------
 let pc, localStream, localAudioSender = null, callTimer, callSecs = 0, remoteAudio, rtcPromise = null, sigChain = Promise.resolve();
 let callAudioCtx = null, callSrcNode = null, callHpFilter = null, callPresenceFilter = null, callLpFilter = null, callGainNode = null, callCompNode = null;
+let ringInterval = null, ringAudioCtx = null, activeWebNotif = null;
 const MIC_DENIED_MSG = 'Izin mikrofon ditolak. Aktifkan di Pengaturan > Aplikasi > KWT Sejahtera > Izin > Mikrofon';
+
+function ensureNotifPermission() {
+  if (IS_APP || !('Notification' in window)) return;
+  if (Notification.permission === 'default') {
+    Notification.requestPermission().catch(() => 0);
+  }
+}
+function playRingPulse() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!ringAudioCtx || ringAudioCtx.state === 'closed') ringAudioCtx = new AC();
+    if (ringAudioCtx.state === 'suspended') ringAudioCtx.resume().catch(() => 0);
+    const now = ringAudioCtx.currentTime;
+    const gain = ringAudioCtx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.18, now + 0.04);
+    gain.gain.setValueAtTime(0.18, now + 0.65);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.78);
+    gain.connect(ringAudioCtx.destination);
+    [440, 480].forEach(freq => {
+      const osc = ringAudioCtx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.connect(gain);
+      osc.start(now);
+      osc.stop(now + 0.8);
+    });
+  } catch {}
+}
+function startCallAlert(peerName, cid) {
+  stopCallAlert();
+  const title = `Panggilan Masuk — ${peerName || 'KWT Sejahtera'}`;
+  const body = `Jalur privat ${cid} • Ketuk untuk mengangkat`;
+  toast(`📞 ${title}`);
+  // Notifikasi native Android (heads-up + getar)
+  try { window.KwtNative?.showCallNotification?.(title, body); } catch {}
+  // Getar web/mobile
+  try { navigator.vibrate?.([500, 300, 500, 300]); } catch {}
+  // Dering suara internal (tanpa file MP3 eksternal)
+  playRingPulse();
+  ringInterval = setInterval(() => {
+    playRingPulse();
+    try { navigator.vibrate?.([500, 300, 500]); } catch {}
+  }, 2200);
+  // Browser Notification API (muncul walau tab diminimize / pindah tab)
+  if (!IS_APP && 'Notification' in window && Notification.permission === 'granted') {
+    try {
+      activeWebNotif = new Notification(title, {
+        body,
+        icon: '/img/logo-kwt.png',
+        tag: 'kwt-incoming-call',
+        requireInteraction: true
+      });
+      activeWebNotif.onclick = () => {
+        try { window.focus(); } catch {}
+        activeWebNotif?.close();
+        activeWebNotif = null;
+      };
+    } catch {}
+  }
+}
+function stopCallAlert() {
+  if (ringInterval) { clearInterval(ringInterval); ringInterval = null; }
+  if (ringAudioCtx) { try { ringAudioCtx.close(); } catch {} ringAudioCtx = null; }
+  try { navigator.vibrate?.(0); } catch {}
+  try { window.KwtNative?.cancelCallNotification?.(); } catch {}
+  if (activeWebNotif) { try { activeWebNotif.close(); } catch {} activeWebNotif = null; }
+}
+async function checkActiveCall() {
+  if (!S.user || S.call) return;
+  try {
+    const r = await api('/call/active');
+    if (r?.call && !S.call) {
+      onCallEvent({ action: 'incoming', ...r.call });
+    }
+  } catch {}
+}
 function micErrorMsg(e) {
   if (!e) return MIC_DENIED_MSG;
   if (e.name === 'NotFoundError' || e.name === 'DevicesNotFoundError') return 'Mikrofon tidak ditemukan di perangkat ini';
@@ -1983,6 +2067,14 @@ function setupRemoteAudio(stream) {
   remoteAudio.playsInline = true;
   remoteAudio.srcObject = stream;
   disconnectRemoteAudioGraph();
+  // Pada APK Android, biarkan remoteAudio selalu aktif agar bebas bug Chromium WebView AudioContext bisu.
+  // Perpindahan fisik earpiece <-> loudspeaker ditangani langsung oleh MainActivity (MODE_IN_COMMUNICATION).
+  if (IS_APP) {
+    remoteAudio.muted = false;
+    remoteAudio.volume = S.call?.speaker ? 1 : 0.6;
+    remoteAudio.play().catch(() => 0);
+    return;
+  }
   const ctx = ensureAudioCtx();
   if (ctx) {
     try {
@@ -2008,9 +2100,16 @@ function setupRemoteAudio(stream) {
       callLpFilter.connect(callGainNode);
       callGainNode.connect(callCompNode);
       callCompNode.connect(ctx.destination);
-      // Mute elemen <audio> asli supaya suara tidak dobel namun stream WebRTC tetap aktif di Chromium/WebView
-      remoteAudio.muted = true;
-      remoteAudio.volume = 1;
+      ctx.onstatechange = () => {
+        if (!remoteAudio) return;
+        const running = ctx.state === 'running';
+        remoteAudio.muted = running;
+        if (!running) remoteAudio.volume = S.call?.speaker ? 1 : 0.6;
+      };
+      // Hanya mute elemen <audio> asli ketika AudioContext benar-benar running (tidak bisu!)
+      const running = ctx.state === 'running';
+      remoteAudio.muted = running;
+      remoteAudio.volume = running ? 1 : (S.call?.speaker ? 1 : 0.6);
       remoteAudio.play().catch(() => 0);
       applySpeakerProfile(!!S.call?.speaker, true);
       return;
@@ -2019,11 +2118,11 @@ function setupRemoteAudio(stream) {
     }
   }
   remoteAudio.muted = false;
-  remoteAudio.volume = S.call?.speaker ? 1 : 0.55;
+  remoteAudio.volume = S.call?.speaker ? 1 : 0.6;
   remoteAudio.play().catch(() => 0);
 }
 function applySpeakerProfile(on, immediate = false) {
-  if (callAudioCtx && callHpFilter && callPresenceFilter && callLpFilter && callGainNode) {
+  if (!IS_APP && callAudioCtx && callHpFilter && callPresenceFilter && callLpFilter && callGainNode) {
     const t = callAudioCtx.currentTime;
     const tc = immediate ? 0.001 : 0.04;
     if (on) {
@@ -2042,10 +2141,14 @@ function applySpeakerProfile(on, immediate = false) {
     if (callAudioCtx.state === 'suspended') {
       callAudioCtx.resume().catch(() => 0);
     }
-    if (remoteAudio) remoteAudio.muted = true;
+    if (remoteAudio) {
+      const running = callAudioCtx.state === 'running';
+      remoteAudio.muted = running;
+      if (!running) remoteAudio.volume = on ? 1 : 0.6;
+    }
   } else if (remoteAudio) {
     remoteAudio.muted = false;
-    remoteAudio.volume = on ? 1 : 0.55;
+    remoteAudio.volume = on ? 1 : 0.6;
   }
 }
 function refreshCallButtons() {
@@ -2066,13 +2169,17 @@ function refreshCallButtons() {
     if (sl) sl.textContent = c.speaker ? 'Speaker Aktif' : 'Speaker';
   }
   const st = document.getElementById('cmic-note');
-  if (st) st.textContent = c.micError || '';
+  if (st) st.textContent = c.micError || (c.peerMuted ? `${c.peer?.name || 'Lawan bicara'} sedang membisukan mikrofon` : '');
 }
 function onCallEvent(d) {
   if (d.action === 'incoming') {
-    S.call = { cid: d.customerId, role: 'callee', state: 'ringing', peer: isAdmin() ? d.customer : { name: 'Admin KWT', avatar: LOGO }, muted: false, speaker: false, micReady: false, micError: '' };
+    if (S.call) return;
+    const peer = isAdmin() ? (d.customer || { name: d.customerId || 'Pelanggan', avatar: '' }) : { name: 'Admin KWT', avatar: LOGO };
+    S.call = { cid: d.customerId, role: 'callee', state: 'ringing', peer, muted: false, speaker: false, peerMuted: false, micReady: false, micError: '' };
     drawCall();
+    startCallAlert(peer.name, d.customerId);
   } else if (d.action === 'answered') {
+    stopCallAlert();
     if (S.call) {
       S.call.state = 'active';
       try { window.KwtNative?.startCallAudio?.(); } catch {}
@@ -2142,6 +2249,13 @@ async function startRTC(offerer) {
 }
 // Sinyal diproses berurutan agar kandidat ICE tidak mendahului SDP
 function handleSignal(sig) {
+  if (sig && typeof sig.peerMuted === 'boolean') {
+    if (S.call) {
+      S.call.peerMuted = sig.peerMuted;
+      refreshCallButtons();
+    }
+    return;
+  }
   sigChain = sigChain.then(() => processSignal(sig)).catch(() => 0);
 }
 async function processSignal(sig) {
@@ -2179,7 +2293,7 @@ function drawCall() {
       <div class="callav"><i></i><i></i><i></i><img src="${peer.avatar ? imgSrc(peer.avatar) : defAv(peer.name)}" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='${defAv(peer.name)}'" alt=""></div>
       <div class="b" style="font-size:22px">${esc(peer.name || 'Pelanggan')}</div>
       <div style="opacity:.85;margin-top:6px;font-size:15px" id="ctime">${c.state === 'active' ? fmtT(callSecs) : incoming ? 'Panggilan suara masuk...' : 'Memanggil...'}</div>
-      <div id="cmic-note" style="color:#fde68a;font-size:12px;margin-top:6px;min-height:16px">${esc(c.micError || '')}</div>
+      <div id="cmic-note" style="color:#fde68a;font-size:12px;margin-top:6px;min-height:16px">${esc(c.micError || (c.peerMuted ? `${c.peer?.name || 'Lawan bicara'} sedang membisukan mikrofon` : ''))}</div>
     </div>
     ${c.state === 'active' ? `<div class="cbtns">
       <div class="cbtn-col"><button class="cb plain ${c.muted ? 'on' : ''}" data-act="mute" title="${mLbl}">${mOff ? ICO.micOff : ICO.mic}</button><span>${mLbl}</span></div>
@@ -2194,6 +2308,7 @@ function drawCall() {
   `;
 }
 function endCallUI() {
+  stopCallAlert();
   clearInterval(callTimer);
   localStream && localStream.getTracks().forEach(t => t.stop());
   localStream = null;
@@ -2670,15 +2785,17 @@ const actions = {
   sendchat: () => sendMsg(),
   rmref: () => { S.chatRef = null; chatScreenRefresh(); },
   async startcall() {
+    ensureNotifPermission();
     if (!(await preflightMic())) return;
     ensureAudioCtx();
     const cid = S.chat.customerId;
     await api('/call/start', 'POST', { customerId: cid });
-    S.call = { cid, role: 'caller', state: 'ringing', peer: isAdmin() ? S.chat.customer : { name: 'Admin KWT', avatar: LOGO }, muted: false, speaker: false, micReady: false, micError: '' };
+    S.call = { cid, role: 'caller', state: 'ringing', peer: isAdmin() ? S.chat.customer : { name: 'Admin KWT', avatar: LOGO }, muted: false, speaker: false, peerMuted: false, micReady: false, micError: '' };
     drawCall();
   },
   async callanswer() {
     if (!S.call) return;
+    stopCallAlert();
     ensureAudioCtx();
     S.call.state = 'active';
     try { window.KwtNative?.startCallAudio?.(); } catch {}
@@ -2686,8 +2803,8 @@ const actions = {
     await api('/call/answer', 'POST', { customerId: S.call.cid });
     startTimer(); drawCall();
   },
-  async callreject() { await api('/call/end', 'POST', { customerId: S.call.cid, reject: true }); },
-  async callend() { await api('/call/end', 'POST', { customerId: S.call.cid }); },
+  async callreject() { stopCallAlert(); await api('/call/end', 'POST', { customerId: S.call.cid, reject: true }); },
+  async callend() { stopCallAlert(); await api('/call/end', 'POST', { customerId: S.call.cid }); },
   async mute() {
     if (!S.call) return;
     ensureAudioCtx();
@@ -2699,6 +2816,7 @@ const actions = {
         S.call.muted = false;
         await attachLocalMicToPC();
         refreshCallButtons();
+        api('/call/signal', 'POST', { customerId: S.call.cid, signal: { peerMuted: false } }).catch(() => 0);
         toast('Mikrofon aktif');
       } catch (e) {
         S.call.micReady = false;
@@ -2709,9 +2827,12 @@ const actions = {
       return;
     }
     S.call.muted = !S.call.muted;
+    // HANYA mematikan input mikrofon perangkat INI (tidak memengaruhi mikrofon atau suara lawan bicara)
     localStream.getAudioTracks().forEach(a => { a.enabled = !S.call.muted; });
+    if (localAudioSender?.track) localAudioSender.track.enabled = !S.call.muted;
     refreshCallButtons();
-    toast(S.call.muted ? 'Mikrofon dibisukan' : 'Mikrofon aktif');
+    api('/call/signal', 'POST', { customerId: S.call.cid, signal: { peerMuted: S.call.muted } }).catch(() => 0);
+    toast(S.call.muted ? 'Mikrofon Anda dibisukan' : 'Mikrofon Anda aktif');
   },
   speaker() {
     if (!S.call) return;
