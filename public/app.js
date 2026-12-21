@@ -598,19 +598,19 @@ function connectSSE() {
   S.es.addEventListener('chat', async e => {
     if (!S.user) return;
     const d = JSON.parse(e.data || '{}');
-    await loadChatSummary();
     const viewing = S.chat && (isAdmin() ? S.chat.customerId === d.customerId : true) && ['chat', 'achat'].includes(S.screen);
-    if (viewing && document.visibilityState === 'visible') {
-      await openChat(S.chat.customerId, true, !!d.readReceipt);
+    const fromOther = !d.readReceipt && ((isAdmin() && d.from === 'customer') || (!isAdmin() && d.from === 'admin'));
+    // Tampilkan notifikasi segera sebelum fetch ringkasan chat agar tidak terhambat jaringan lambat
+    if (fromOther && d.type !== 'call' && !(viewing && document.visibilityState === 'visible')) {
+      const sender = isAdmin() ? 'Pelanggan' : 'Admin KWT';
+      const preview = d.preview ? String(d.preview).slice(0, 80) : (d.text ? String(d.text).slice(0, 80) : (d.media ? 'Mengirim lampiran foto' : 'Pesan baru masuk'));
+      notifyApp(`Pesan dari ${sender}`, preview, `chat-${d.customerId}`);
+    }
+    await loadChatSummary().catch(() => 0);
+    if (viewing) {
+      await openChat(S.chat.customerId, true, !!d.readReceipt).catch(() => 0);
     } else {
-      const fromOther = !d.readReceipt && ((isAdmin() && d.from === 'customer') || (!isAdmin() && d.from === 'admin'));
-      if (fromOther && d.type !== 'call') {
-        const sender = isAdmin() ? 'Pelanggan' : 'Admin KWT';
-        const preview = d.text ? String(d.text).slice(0, 80) : (d.media ? 'Mengirim lampiran foto' : 'Pesan baru masuk');
-        notifyApp(`Pesan dari ${sender}`, preview, `chat-${d.customerId}`);
-      }
-      if (viewing) await openChat(S.chat.customerId, true, !!d.readReceipt);
-      else softRender();
+      softRender();
     }
   });
   S.es.addEventListener('typing', e => {
@@ -630,7 +630,8 @@ function connectSSE() {
   if (S.user) checkActiveCall();
 }
 
-window.__onAppResume = () => { if (S.user) checkActiveCall(); };
+window.__onAppResume = () => { if (S.user) checkActiveCall(); softRender(); };
+window.__onNotifPermChanged = () => softRender();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.user) checkActiveCall(); });
 
 window.addEventListener('offline', () => { S.online = false; softRender(); });
@@ -1056,31 +1057,64 @@ screens.detail = () => {
   };
 };
 
-screens.notif = () => {
-  const needWebPerm = !IS_APP && ('Notification' in window) && Notification.permission !== 'granted';
-  const permCard = needWebPerm ? `<div class="card row" style="gap:10px;background:var(--ps);border-color:rgba(5,150,105,.25)">
+function notifPermState() {
+  if (IS_APP) {
+    try {
+      if (typeof window.KwtNative?.isNotifEnabled === 'function') {
+        return window.KwtNative.isNotifEnabled() ? 'granted' : 'denied';
+      }
+    } catch {}
+    return 'granted';
+  }
+  if (!('Notification' in window)) return 'unsupported';
+  return Notification.permission;
+}
+function notifStatusCard(onlyIfMissing = false) {
+  const st = notifPermState();
+  if (st === 'unsupported') return '';
+  if (onlyIfMissing && st === 'granted') return '';
+  if (st === 'granted') {
+    return `<div class="card row" style="gap:10px">
+      <div style="font-size:19px">🔔</div>
+      <div class="sp">
+        <div class="b" style="font-size:13px">Notifikasi Aktif</div>
+        <div class="mu" style="font-size:11.5px">Panggilan, chat, dan status pesanan tampil otomatis.</div>
+      </div>
+      <button type="button" class="xs sec" data-act="testnotif">Tes</button>
+    </div>`;
+  }
+  const title = IS_APP
+    ? 'Izin notifikasi APK belum aktif'
+    : (st === 'denied' ? 'Notifikasi browser diblokir' : 'Aktifkan notifikasi');
+  const desc = IS_APP
+    ? 'Aktifkan di Pengaturan HP agar dering telepon, chat, dan pesanan muncul.'
+    : (st === 'denied' ? 'Izinkan notifikasi di pengaturan situs browser agar telepon & chat muncul.' : 'Supaya panggilan masuk, chat, dan pesanan tampil otomatis.');
+  const btn = IS_APP
+    ? '<button type="button" class="xs" data-act="enablenotif">Aktifkan</button>'
+    : (st === 'default' ? '<button type="button" class="xs" data-act="enablenotif">Aktifkan</button>' : '');
+  return `<div class="card row" style="gap:10px;background:var(--ps);border-color:rgba(5,150,105,.25)">
     <div style="font-size:20px">🔔</div>
     <div class="sp">
-      <div class="b" style="font-size:13px">${Notification.permission === 'denied' ? 'Notifikasi browser diblokir' : 'Aktifkan notifikasi browser'}</div>
-      <div class="mu" style="font-size:12px">${Notification.permission === 'denied' ? 'Izinkan notifikasi di pengaturan situs browser agar dering telepon & chat tetap muncul.' : 'Supaya panggilan masuk, chat, dan status pesanan muncul walau pindah tab.'}</div>
+      <div class="b" style="font-size:13px">${title}</div>
+      <div class="mu" style="font-size:12px">${desc}</div>
     </div>
-    ${Notification.permission === 'default' ? '<button type="button" class="xs" data-act="enablenotif">Aktifkan</button>' : ''}
-  </div>` : '';
-  return {
-    title: 'Notifikasi',
-    sub: 'Update pesanan realtime',
-    html: !S.user
-      ? guestBox('Masuk untuk melihat notifikasi status pesanan Anda secara realtime.')
-      : permCard + (S.orders.map(o => `<div class="card tap row" data-go="odetail" data-p='{"id":"${o.id}"}'>
-          <div class="st-ic" style="width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--ps);font-size:18px;flex:none">🧾</div>
-          <div class="sp">
-            <div class="row"><b class="sp">${o.id}</b><span class="pill ${stCls(o.status)}">${o.status}</span></div>
-            <div style="font-size:13px;margin-top:2px">${esc(o.product)} ×${o.qty} • <b>${rp(o.total)}</b></div>
-            <div class="mu" style="font-size:11.5px;margin-top:2px">${new Date(o.ts).toLocaleString('id-ID')}</div>
-          </div>
-        </div>`).join('') || '<div class="card c col" style="padding:28px"><div style="font-size:34px">🔔</div><div class="b">Belum ada notifikasi</div><div class="mu">Pesanan Anda akan muncul di sini otomatis.</div><button class="sm" data-go="ekatalog">Mulai Belanja</button></div>')
-  };
-};
+    ${btn}
+  </div>`;
+}
+screens.notif = () => ({
+  title: 'Notifikasi',
+  sub: 'Update pesanan realtime',
+  html: !S.user
+    ? guestBox('Masuk untuk melihat notifikasi status pesanan Anda secara realtime.')
+    : notifStatusCard(false) + (S.orders.map(o => `<div class="card tap row" data-go="odetail" data-p='{"id":"${o.id}"}'>
+        <div class="st-ic" style="width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--ps);font-size:18px;flex:none">🧾</div>
+        <div class="sp">
+          <div class="row"><b class="sp">${o.id}</b><span class="pill ${stCls(o.status)}">${o.status}</span></div>
+          <div style="font-size:13px;margin-top:2px">${esc(o.product)} ×${o.qty} • <b>${rp(o.total)}</b></div>
+          <div class="mu" style="font-size:11.5px;margin-top:2px">${new Date(o.ts).toLocaleString('id-ID')}</div>
+        </div>
+      </div>`).join('') || '<div class="card c col" style="padding:28px"><div style="font-size:34px">🔔</div><div class="b">Belum ada notifikasi</div><div class="mu">Pesanan Anda akan muncul di sini otomatis.</div><button class="sm" data-go="ekatalog">Mulai Belanja</button></div>')
+});
 
 function guestBox(msg = 'Buat akun untuk memesan produk, melacak pesanan, dan chat langsung dengan Admin KWT.') {
   return `<div class="card col c" style="padding:24px 18px;gap:10px">
@@ -1135,6 +1169,7 @@ screens.profil = () => {
           <button class="blue sm" data-go="chat">💬 Chat Admin${S.unread ? ` (${S.unread})` : ''}</button>
         </div>
       </div>
+      ${notifStatusCard(true)}
 
       <div class="section-hd"><h2>Riwayat Pesanan</h2></div>
       <div class="tabs">
@@ -1530,6 +1565,7 @@ screens.dash = () => {
     title: 'Dashboard Admin',
     sub: 'Ringkasan realtime 1 server',
     html: `
+      ${notifStatusCard(true)}
       <div class="adm-grid">
         <div class="stat"><div class="st-ic">${ICO.order}</div><span class="mu">Total Pesanan</span><b>${d.orders ?? 0}</b></div>
         <div class="stat blue"><div class="st-ic">${ICO.chart}</div><span class="mu">Pesanan Hari Ini</span><b>${d.today ?? 0}</b></div>
@@ -2001,7 +2037,7 @@ function notifyApp(title, body, tag = 'kwt-notif') {
   }
   playNotifChime();
   try { navigator.vibrate?.([140, 80, 140]); } catch {}
-  if ('Notification' in window && Notification.permission === 'granted' && document.visibilityState !== 'visible') {
+  if ('Notification' in window && Notification.permission === 'granted') {
     try {
       const n = new Notification(title, { body, icon: '/img/logo-kwt.png', tag, silent: true });
       n.onclick = () => { try { window.focus(); } catch {} n.close(); };
@@ -2954,12 +2990,32 @@ const actions = {
   sendchat: () => sendMsg(),
   rmref: () => { S.chatRef = null; chatScreenRefresh(); },
   enablenotif: () => {
+    if (IS_APP) {
+      try {
+        if (window.KwtNative?.isNotifEnabled?.()) {
+          notifyApp('Notifikasi Aktif', 'Dering telepon, chat, dan pesanan akan tampil otomatis.', 'kwt-test');
+          render();
+          return;
+        }
+        window.KwtNative?.requestNotifPerm?.();
+        setTimeout(() => {
+          try {
+            if (!window.KwtNative?.isNotifEnabled?.()) window.KwtNative?.openNotifSettings?.();
+          } catch {}
+        }, 450);
+      } catch {}
+      return;
+    }
     if (!('Notification' in window)) return toast('Browser ini tidak mendukung notifikasi sistem');
     Notification.requestPermission().then(p => {
       toast(p === 'granted' ? 'Notifikasi aktif!' : 'Izin notifikasi belum diaktifkan');
       if (p === 'granted') notifyApp('Notifikasi Aktif', 'Dering telepon, chat, dan pesanan akan tampil otomatis.', 'kwt-test');
       render();
     }).catch(() => 0);
+  },
+  testnotif: () => {
+    if (notifPermState() !== 'granted') return actions.enablenotif();
+    notifyApp('Tes Notifikasi KWT Sejahtera', 'Notifikasi telepon, chat & pesanan sudah siap!', 'kwt-test');
   },
   async startcall() {
     ensureNotifPermission();

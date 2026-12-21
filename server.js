@@ -275,7 +275,8 @@ function createCustomer({ username, name, phone, email, password, googleId, avat
 function addMessage(m) {
   const msg = { id: db.seq.msg++, ts: Date.now(), readByAdmin: false, readByCustomer: false, ...m };
   db.messages.push(msg); save();
-  emit('chat', { customerId: m.customerId, from: m.from, type: m.type }, { toUser: m.customerId, toAdmins: true });
+  const preview = m.text ? String(m.text).slice(0, 80) : (m.media ? 'Mengirim lampiran foto' : (m.productRef ? 'Konfirmasi barang' : ''));
+  emit('chat', { customerId: m.customerId, from: m.from, type: m.type, preview }, { toUser: m.customerId, toAdmins: true });
   return msg;
 }
 
