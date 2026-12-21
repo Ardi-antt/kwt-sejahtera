@@ -472,9 +472,20 @@ async function api(req, res, url) {
   }
   if (route === 'GET /api/config') {
     const q = db.settings || {};
+    const iceServers = [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun2.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' }
+    ];
+    const turnUrl = getEnv('TURN_URL');
+    if (turnUrl) {
+      iceServers.push({ urls: turnUrl, username: getEnv('TURN_USER'), credential: getEnv('TURN_PASS') });
+    }
     return send(res, 200, {
       kwt: KWT_COORD,
       googleClientId: getEnv('GOOGLE_CLIENT_ID'),
+      iceServers,
       qris: { image: q.qrisImage || '', name: q.qrisName || 'KWT Sejahtera Cepaka' }
     });
   }

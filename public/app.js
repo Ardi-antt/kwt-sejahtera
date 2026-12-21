@@ -499,6 +499,7 @@ async function boot() {
     const cfg = await api('/config');
     S.kwt = cfg.kwt;
     S.googleClientId = cfg.googleClientId || '';
+    if (Array.isArray(cfg.iceServers) && cfg.iceServers.length) S.iceServers = cfg.iceServers;
     if (cfg.qris) S.qris = cfg.qris;
   } catch {
     toast('Gagal terhubung ke server. Periksa koneksi internet Anda.');
@@ -573,9 +574,9 @@ function connectSSE() {
   S.es.addEventListener('orders', e => {
     if (!S.user) return;
     const d = JSON.parse(e.data || '{}');
-    if (d.action === 'updated' && !isAdmin()) toast(`🔔 Pesanan ${d.orderId}: ${d.status}`);
-    if (d.action === 'created' && isAdmin()) toast(`🧾 Pesanan baru masuk: ${d.orderId}`);
-    if (d.action === 'proof' && isAdmin()) toast(`💳 Bukti bayar QRIS masuk: ${d.orderId}`);
+    if (d.action === 'updated' && !isAdmin()) notifyApp('Update Pesanan', `Pesanan ${d.orderId}: ${d.status}`, `ord-${d.orderId}`);
+    if (d.action === 'created' && isAdmin()) notifyApp('Pesanan Baru Masuk', `Pesanan ${d.orderId} siap dikonfirmasi`, `ord-new-${d.orderId}`);
+    if (d.action === 'proof' && isAdmin()) notifyApp('Bukti QRIS Masuk', `Pembeli mengirim bukti bayar untuk ${d.orderId}`, `qris-${d.orderId}`);
     api('/orders').then(r => {
       S.orders = r.orders;
       if (isAdmin()) api('/dashboard').then(ds => S.dash = ds);
@@ -594,12 +595,17 @@ function connectSSE() {
     const d = JSON.parse(e.data || '{}');
     await loadChatSummary();
     const viewing = S.chat && (isAdmin() ? S.chat.customerId === d.customerId : true) && ['chat', 'achat'].includes(S.screen);
-    if (viewing) {
+    if (viewing && document.visibilityState === 'visible') {
       await openChat(S.chat.customerId, true, !!d.readReceipt);
     } else {
       const fromOther = !d.readReceipt && ((isAdmin() && d.from === 'customer') || (!isAdmin() && d.from === 'admin'));
-      if (fromOther && d.type !== 'call') toast('💬 Pesan baru masuk');
-      softRender();
+      if (fromOther && d.type !== 'call') {
+        const sender = isAdmin() ? 'Pelanggan' : 'Admin KWT';
+        const preview = d.text ? String(d.text).slice(0, 80) : (d.media ? 'Mengirim lampiran foto' : 'Pesan baru masuk');
+        notifyApp(`Pesan dari ${sender}`, preview, `chat-${d.customerId}`);
+      }
+      if (viewing) await openChat(S.chat.customerId, true, !!d.readReceipt);
+      else softRender();
     }
   });
   S.es.addEventListener('typing', e => {
@@ -1044,20 +1050,31 @@ screens.detail = () => {
   };
 };
 
-screens.notif = () => ({
-  title: 'Notifikasi',
-  sub: 'Update pesanan realtime',
-  html: !S.user
-    ? guestBox('Masuk untuk melihat notifikasi status pesanan Anda secara realtime.')
-    : (S.orders.map(o => `<div class="card tap row" data-go="odetail" data-p='{"id":"${o.id}"}'>
-        <div class="st-ic" style="width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--ps);font-size:18px;flex:none">🧾</div>
-        <div class="sp">
-          <div class="row"><b class="sp">${o.id}</b><span class="pill ${stCls(o.status)}">${o.status}</span></div>
-          <div style="font-size:13px;margin-top:2px">${esc(o.product)} ×${o.qty} • <b>${rp(o.total)}</b></div>
-          <div class="mu" style="font-size:11.5px;margin-top:2px">${new Date(o.ts).toLocaleString('id-ID')}</div>
-        </div>
-      </div>`).join('') || '<div class="card c col" style="padding:28px"><div style="font-size:34px">🔔</div><div class="b">Belum ada notifikasi</div><div class="mu">Pesanan Anda akan muncul di sini otomatis.</div><button class="sm" data-go="ekatalog">Mulai Belanja</button></div>')
-});
+screens.notif = () => {
+  const needWebPerm = !IS_APP && ('Notification' in window) && Notification.permission !== 'granted';
+  const permCard = needWebPerm ? `<div class="card row" style="gap:10px;background:var(--ps);border-color:rgba(5,150,105,.25)">
+    <div style="font-size:20px">🔔</div>
+    <div class="sp">
+      <div class="b" style="font-size:13px">${Notification.permission === 'denied' ? 'Notifikasi browser diblokir' : 'Aktifkan notifikasi browser'}</div>
+      <div class="mu" style="font-size:12px">${Notification.permission === 'denied' ? 'Izinkan notifikasi di pengaturan situs browser agar dering telepon & chat tetap muncul.' : 'Supaya panggilan masuk, chat, dan status pesanan muncul walau pindah tab.'}</div>
+    </div>
+    ${Notification.permission === 'default' ? '<button type="button" class="xs" data-act="enablenotif">Aktifkan</button>' : ''}
+  </div>` : '';
+  return {
+    title: 'Notifikasi',
+    sub: 'Update pesanan realtime',
+    html: !S.user
+      ? guestBox('Masuk untuk melihat notifikasi status pesanan Anda secara realtime.')
+      : permCard + (S.orders.map(o => `<div class="card tap row" data-go="odetail" data-p='{"id":"${o.id}"}'>
+          <div class="st-ic" style="width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--ps);font-size:18px;flex:none">🧾</div>
+          <div class="sp">
+            <div class="row"><b class="sp">${o.id}</b><span class="pill ${stCls(o.status)}">${o.status}</span></div>
+            <div style="font-size:13px;margin-top:2px">${esc(o.product)} ×${o.qty} • <b>${rp(o.total)}</b></div>
+            <div class="mu" style="font-size:11.5px;margin-top:2px">${new Date(o.ts).toLocaleString('id-ID')}</div>
+          </div>
+        </div>`).join('') || '<div class="card c col" style="padding:28px"><div style="font-size:34px">🔔</div><div class="b">Belum ada notifikasi</div><div class="mu">Pesanan Anda akan muncul di sini otomatis.</div><button class="sm" data-go="ekatalog">Mulai Belanja</button></div>')
+  };
+};
 
 function guestBox(msg = 'Buat akun untuk memesan produk, melacak pesanan, dan chat langsung dengan Admin KWT.') {
   return `<div class="card col c" style="padding:24px 18px;gap:10px">
@@ -1929,74 +1946,149 @@ async function sendMsg(extra = {}) {
 }
 
 // ---------------- TELEPON (WebRTC + Signaling Privat + Profil Speaker/Earpiece) ----------------
-let pc, localStream, localAudioSender = null, callTimer, callSecs = 0, remoteAudio, rtcPromise = null, sigChain = Promise.resolve();
+let pc, localStream, localAudioSender = null, callTimer, callSecs = 0, remoteAudio, rtcPromise = null, sigChain = Promise.resolve(), pendingIce = [];
 let callAudioCtx = null, callSrcNode = null, callHpFilter = null, callPresenceFilter = null, callLpFilter = null, callGainNode = null, callCompNode = null;
-let ringInterval = null, ringAudioCtx = null, activeWebNotif = null;
+let ringInterval = null, ringAudioCtx = null, ringbackInterval = null, activeWebNotif = null;
+const DEFAULT_ICE = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' }
+];
 const MIC_DENIED_MSG = 'Izin mikrofon ditolak. Aktifkan di Pengaturan > Aplikasi > KWT Sejahtera > Izin > Mikrofon';
 
 function ensureNotifPermission() {
   if (IS_APP || !('Notification' in window)) return;
   if (Notification.permission === 'default') {
-    Notification.requestPermission().catch(() => 0);
+    Notification.requestPermission().then(() => softRender()).catch(() => 0);
   }
 }
-function playRingPulse() {
+function playNotifChime() {
   try {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
-    if (!ringAudioCtx || ringAudioCtx.state === 'closed') ringAudioCtx = new AC();
-    if (ringAudioCtx.state === 'suspended') ringAudioCtx.resume().catch(() => 0);
-    const now = ringAudioCtx.currentTime;
-    const gain = ringAudioCtx.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.18, now + 0.04);
-    gain.gain.setValueAtTime(0.18, now + 0.65);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.78);
-    gain.connect(ringAudioCtx.destination);
-    [440, 480].forEach(freq => {
-      const osc = ringAudioCtx.createOscillator();
+    const ctx = new AC();
+    if (ctx.state === 'suspended') ctx.resume().catch(() => 0);
+    const now = ctx.currentTime;
+    const notes = [659.25, 880]; // E5 -> A5 lembut
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now);
-      osc.connect(gain);
-      osc.start(now);
-      osc.stop(now + 0.8);
+      osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+      g.gain.setValueAtTime(0.0001, now + idx * 0.11);
+      g.gain.linearRampToValueAtTime(0.11, now + idx * 0.11 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.11 + 0.28);
+      osc.connect(g); g.connect(ctx.destination);
+      osc.start(now + idx * 0.11);
+      osc.stop(now + idx * 0.11 + 0.3);
+    });
+    setTimeout(() => { try { ctx.close(); } catch {} }, 600);
+  } catch {}
+}
+function notifyApp(title, body, tag = 'kwt-notif') {
+  toast(`${title}: ${body}`);
+  playNotifChime();
+  try { navigator.vibrate?.([140, 80, 140]); } catch {}
+  try { window.KwtNative?.showAppNotification?.(title, body, tag); } catch {}
+  if (!IS_APP && 'Notification' in window && Notification.permission === 'granted' && document.visibilityState !== 'visible') {
+    try {
+      const n = new Notification(title, { body, icon: '/img/logo-kwt.png', tag });
+      n.onclick = () => { try { window.focus(); } catch {} n.close(); };
+    } catch {}
+  }
+}
+function getRingCtx() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  if (!ringAudioCtx || ringAudioCtx.state === 'closed') ringAudioCtx = new AC();
+  if (ringAudioCtx.state === 'suspended') ringAudioCtx.resume().catch(() => 0);
+  return ringAudioCtx;
+}
+// Pola dering ganda khas telepon (ring-ring... jeda)
+function playRingPulse() {
+  try {
+    const ctx = getRingCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [0, 0.55].forEach(offset => {
+      const gain = ctx.createGain();
+      const s = now + offset;
+      gain.gain.setValueAtTime(0.0001, s);
+      gain.gain.linearRampToValueAtTime(0.2, s + 0.03);
+      gain.gain.setValueAtTime(0.2, s + 0.36);
+      gain.gain.exponentialRampToValueAtTime(0.0001, s + 0.42);
+      gain.connect(ctx.destination);
+      [440, 480].forEach(freq => {
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, s);
+        osc.connect(gain);
+        osc.start(s);
+        osc.stop(s + 0.44);
+      });
     });
   } catch {}
+}
+// Nada tunggu penelepon (tuut... tuut...)
+function playRingbackPulse() {
+  try {
+    const ctx = getRingCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.08, now + 0.04);
+    gain.gain.setValueAtTime(0.08, now + 0.92);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.0);
+    gain.connect(ctx.destination);
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(425, now);
+    osc.connect(gain);
+    osc.start(now);
+    osc.stop(now + 1.02);
+  } catch {}
+}
+function startRingbackTone() {
+  stopCallAlert();
+  playRingbackPulse();
+  ringbackInterval = setInterval(playRingbackPulse, 3000);
 }
 function startCallAlert(peerName, cid) {
   stopCallAlert();
   const title = `Panggilan Masuk — ${peerName || 'KWT Sejahtera'}`;
   const body = `Jalur privat ${cid} • Ketuk untuk mengangkat`;
   toast(`📞 ${title}`);
-  // Notifikasi native Android (heads-up + getar)
+  // Pada APK Android, notifikasi heads-up + getar + dering bawaan HP dijalankan oleh MainActivity
   try { window.KwtNative?.showCallNotification?.(title, body); } catch {}
-  // Getar web/mobile
-  try { navigator.vibrate?.([500, 300, 500, 300]); } catch {}
-  // Dering suara internal (tanpa file MP3 eksternal)
-  playRingPulse();
-  ringInterval = setInterval(() => {
+  if (!IS_APP) {
+    try { navigator.vibrate?.([500, 300, 500, 300]); } catch {}
     playRingPulse();
-    try { navigator.vibrate?.([500, 300, 500]); } catch {}
-  }, 2200);
-  // Browser Notification API (muncul walau tab diminimize / pindah tab)
-  if (!IS_APP && 'Notification' in window && Notification.permission === 'granted') {
-    try {
-      activeWebNotif = new Notification(title, {
-        body,
-        icon: '/img/logo-kwt.png',
-        tag: 'kwt-incoming-call',
-        requireInteraction: true
-      });
-      activeWebNotif.onclick = () => {
-        try { window.focus(); } catch {}
-        activeWebNotif?.close();
-        activeWebNotif = null;
-      };
-    } catch {}
+    ringInterval = setInterval(() => {
+      playRingPulse();
+      try { navigator.vibrate?.([500, 300, 500]); } catch {}
+    }, 2800);
+    if ('Notification' in window && Notification.permission === 'granted') {
+      try {
+        activeWebNotif = new Notification(title, {
+          body,
+          icon: '/img/logo-kwt.png',
+          tag: 'kwt-incoming-call',
+          requireInteraction: true
+        });
+        activeWebNotif.onclick = () => {
+          try { window.focus(); } catch {}
+          activeWebNotif?.close();
+          activeWebNotif = null;
+        };
+      } catch {}
+    }
   }
 }
 function stopCallAlert() {
   if (ringInterval) { clearInterval(ringInterval); ringInterval = null; }
+  if (ringbackInterval) { clearInterval(ringbackInterval); ringbackInterval = null; }
   if (ringAudioCtx) { try { ringAudioCtx.close(); } catch {} ringAudioCtx = null; }
   try { navigator.vibrate?.(0); } catch {}
   try { window.KwtNative?.cancelCallNotification?.(); } catch {}
@@ -2222,7 +2314,8 @@ async function startRTC(offerer) {
     if (S.call) { S.call.micReady = false; S.call.micError = 'Mic belum aktif — ketuk tombol Mic untuk ulangi'; }
     toast(msg);
   }
-  pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+  pendingIce = [];
+  pc = new RTCPeerConnection({ iceServers: Array.isArray(S.iceServers) && S.iceServers.length ? S.iceServers : DEFAULT_ICE });
   localAudioSender = null;
   if (localStream) {
     const track = localStream.getAudioTracks()[0];
@@ -2236,6 +2329,19 @@ async function startRTC(offerer) {
     localAudioSender = tr.sender;
   }
   refreshCallButtons();
+  pc.onconnectionstatechange = () => {
+    const st = pc?.connectionState;
+    const note = document.getElementById('cmic-note');
+    if (st === 'connected' && remoteAudio) {
+      remoteAudio.play?.().catch(() => 0);
+      refreshCallButtons();
+    } else if (st === 'failed') {
+      if (note) note.textContent = 'Koneksi suara terputus, mencoba sambung ulang...';
+      try { pc?.restartIce?.(); } catch {}
+    } else if (st === 'disconnected') {
+      if (note) note.textContent = 'Sinyal suara lemah, menyambung ulang...';
+    }
+  };
   pc.ontrack = e => {
     const stream = e.streams && e.streams[0] ? e.streams[0] : new MediaStream([e.track]);
     setupRemoteAudio(stream);
@@ -2258,18 +2364,29 @@ function handleSignal(sig) {
   }
   sigChain = sigChain.then(() => processSignal(sig)).catch(() => 0);
 }
+async function flushPendingIce() {
+  if (!pc || !pc.remoteDescription) return;
+  while (pendingIce.length) {
+    const c = pendingIce.shift();
+    await pc.addIceCandidate(c).catch(() => 0);
+  }
+}
 async function processSignal(sig) {
   if (!S.call) return;
   await ensureRTC(false);
   if (!pc) return;
   if (sig.sdp) {
     await pc.setRemoteDescription(sig.sdp);
+    await flushPendingIce();
     if (sig.sdp.type === 'offer') {
       const a = await pc.createAnswer();
       await pc.setLocalDescription(a);
       api('/call/signal', 'POST', { customerId: S.call.cid, signal: { sdp: pc.localDescription } });
     }
-  } else if (sig.ice) await pc.addIceCandidate(sig.ice).catch(() => 0);
+  } else if (sig.ice) {
+    if (!pc.remoteDescription) pendingIce.push(sig.ice);
+    else await pc.addIceCandidate(sig.ice).catch(() => 0);
+  }
 }
 function startTimer() {
   callSecs = 0; clearInterval(callTimer);
@@ -2314,6 +2431,7 @@ function endCallUI() {
   localStream = null;
   localAudioSender = null;
   pc && pc.close(); pc = null;
+  pendingIce = [];
   rtcPromise = null; sigChain = Promise.resolve();
   disconnectRemoteAudioGraph();
   if (remoteAudio) {
@@ -2784,6 +2902,14 @@ const actions = {
   async media() { S.attachOpen = false; document.querySelectorAll('.attach').forEach(x => x.remove()); const d = await pickFile(false, 900); if (d) await sendMsg({ media: d }); },
   sendchat: () => sendMsg(),
   rmref: () => { S.chatRef = null; chatScreenRefresh(); },
+  enablenotif: () => {
+    if (!('Notification' in window)) return toast('Browser ini tidak mendukung notifikasi sistem');
+    Notification.requestPermission().then(p => {
+      toast(p === 'granted' ? 'Notifikasi aktif!' : 'Izin notifikasi belum diaktifkan');
+      if (p === 'granted') notifyApp('Notifikasi Aktif', 'Dering telepon, chat, dan pesanan akan tampil otomatis.', 'kwt-test');
+      render();
+    }).catch(() => 0);
+  },
   async startcall() {
     ensureNotifPermission();
     if (!(await preflightMic())) return;
@@ -2792,6 +2918,7 @@ const actions = {
     await api('/call/start', 'POST', { customerId: cid });
     S.call = { cid, role: 'caller', state: 'ringing', peer: isAdmin() ? S.chat.customer : { name: 'Admin KWT', avatar: LOGO }, muted: false, speaker: false, peerMuted: false, micReady: false, micError: '' };
     drawCall();
+    startRingbackTone();
   },
   async callanswer() {
     if (!S.call) return;
