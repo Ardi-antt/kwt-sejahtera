@@ -636,7 +636,7 @@ function softRender() {
 
 function doLogout(silent) {
   if (S.token && !silent) api('/logout', 'POST').catch(() => 0);
-  if (S.call) cleanupCall();
+  if (S.call) endCallUI();
   closeModal();
   const lb = document.getElementById('lightbox');
   if (lb) lb.innerHTML = '';
@@ -1923,27 +1923,162 @@ async function sendMsg(extra = {}) {
   else i?.focus();
 }
 
-// ---------------- TELEPON (WebRTC + Signaling Privat) ----------------
-let pc, localStream, callTimer, callSecs = 0, remoteAudio, rtcPromise = null, sigChain = Promise.resolve();
+// ---------------- TELEPON (WebRTC + Signaling Privat + Profil Speaker/Earpiece) ----------------
+let pc, localStream, localAudioSender = null, callTimer, callSecs = 0, remoteAudio, rtcPromise = null, sigChain = Promise.resolve();
+let callAudioCtx = null, callSrcNode = null, callHpFilter = null, callPresenceFilter = null, callLpFilter = null, callGainNode = null, callCompNode = null;
 const MIC_DENIED_MSG = 'Izin mikrofon ditolak. Aktifkan di Pengaturan > Aplikasi > KWT Sejahtera > Izin > Mikrofon';
 function micErrorMsg(e) {
-  return e && e.name === 'NotFoundError' ? 'Mikrofon tidak ditemukan di perangkat ini' : MIC_DENIED_MSG;
+  if (!e) return MIC_DENIED_MSG;
+  if (e.name === 'NotFoundError' || e.name === 'DevicesNotFoundError') return 'Mikrofon tidak ditemukan di perangkat ini';
+  if (e.name === 'NotReadableError' || e.name === 'TrackStartError') return 'Mikrofon sedang dipakai aplikasi lain';
+  return MIC_DENIED_MSG;
+}
+// Ambil mikrofon dengan fallback otomatis bila driver admin/PC menolak constraint lanjutan
+async function acquireMicStream() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw Object.assign(new Error('No getUserMedia'), { name: 'NotSupportedError' });
+  }
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  } catch (e) {
+    if (e && (e.name === 'OverconstrainedError' || e.name === 'TypeError')) {
+      return await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
+    throw e;
+  }
 }
 // Minta izin mikrofon sebelum menelepon (dialog izin Android muncul di awal, bukan di tengah panggilan)
 async function preflightMic() {
   if (!navigator.mediaDevices?.getUserMedia) { toast('Perangkat/browser ini belum mendukung panggilan suara (butuh HTTPS)'); return false; }
   try {
-    const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const s = await acquireMicStream();
     s.getTracks().forEach(t => t.stop());
     return true;
   } catch (e) { toast(micErrorMsg(e)); return false; }
 }
+// Rantai audio Web (filter frekuensi + gain + limiter) agar mode Earpiece vs Speaker berbeda jelas di Web & APK
+function ensureAudioCtx() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  if (!callAudioCtx || callAudioCtx.state === 'closed') {
+    callAudioCtx = new AC();
+  }
+  if (callAudioCtx.state === 'suspended') {
+    callAudioCtx.resume().catch(() => 0);
+  }
+  return callAudioCtx;
+}
+function disconnectRemoteAudioGraph() {
+  try { callSrcNode?.disconnect(); } catch {}
+  try { callHpFilter?.disconnect(); } catch {}
+  try { callPresenceFilter?.disconnect(); } catch {}
+  try { callLpFilter?.disconnect(); } catch {}
+  try { callGainNode?.disconnect(); } catch {}
+  try { callCompNode?.disconnect(); } catch {}
+  callSrcNode = callHpFilter = callPresenceFilter = callLpFilter = callGainNode = callCompNode = null;
+}
+function setupRemoteAudio(stream) {
+  remoteAudio = remoteAudio || new Audio();
+  remoteAudio.autoplay = true;
+  remoteAudio.playsInline = true;
+  remoteAudio.srcObject = stream;
+  disconnectRemoteAudioGraph();
+  const ctx = ensureAudioCtx();
+  if (ctx) {
+    try {
+      callSrcNode = ctx.createMediaStreamSource(stream);
+      callHpFilter = ctx.createBiquadFilter();
+      callHpFilter.type = 'highpass';
+      callPresenceFilter = ctx.createBiquadFilter();
+      callPresenceFilter.type = 'peaking';
+      callPresenceFilter.frequency.value = 2400;
+      callPresenceFilter.Q.value = 1.1;
+      callLpFilter = ctx.createBiquadFilter();
+      callLpFilter.type = 'lowpass';
+      callGainNode = ctx.createGain();
+      callCompNode = ctx.createDynamicsCompressor();
+      callCompNode.threshold.value = -8;
+      callCompNode.knee.value = 12;
+      callCompNode.ratio.value = 6;
+      callCompNode.attack.value = 0.005;
+      callCompNode.release.value = 0.1;
+      callSrcNode.connect(callHpFilter);
+      callHpFilter.connect(callPresenceFilter);
+      callPresenceFilter.connect(callLpFilter);
+      callLpFilter.connect(callGainNode);
+      callGainNode.connect(callCompNode);
+      callCompNode.connect(ctx.destination);
+      // Mute elemen <audio> asli supaya suara tidak dobel namun stream WebRTC tetap aktif di Chromium/WebView
+      remoteAudio.muted = true;
+      remoteAudio.volume = 1;
+      remoteAudio.play().catch(() => 0);
+      applySpeakerProfile(!!S.call?.speaker, true);
+      return;
+    } catch {
+      disconnectRemoteAudioGraph();
+    }
+  }
+  remoteAudio.muted = false;
+  remoteAudio.volume = S.call?.speaker ? 1 : 0.55;
+  remoteAudio.play().catch(() => 0);
+}
+function applySpeakerProfile(on, immediate = false) {
+  if (callAudioCtx && callHpFilter && callPresenceFilter && callLpFilter && callGainNode) {
+    const t = callAudioCtx.currentTime;
+    const tc = immediate ? 0.001 : 0.04;
+    if (on) {
+      // Mode Loudspeaker: rentang frekuensi lebar & jernih + vokal menonjol + volume lebih lantang
+      callHpFilter.frequency.setTargetAtTime(90, t, tc);
+      callLpFilter.frequency.setTargetAtTime(10500, t, tc);
+      callPresenceFilter.gain.setTargetAtTime(5, t, tc);
+      callGainNode.gain.setTargetAtTime(1.85, t, tc);
+    } else {
+      // Mode Earpiece / Normal: band suara telepon hangat & sempit + volume lembut
+      callHpFilter.frequency.setTargetAtTime(320, t, tc);
+      callLpFilter.frequency.setTargetAtTime(3100, t, tc);
+      callPresenceFilter.gain.setTargetAtTime(0, t, tc);
+      callGainNode.gain.setTargetAtTime(0.65, t, tc);
+    }
+    if (callAudioCtx.state === 'suspended') {
+      callAudioCtx.resume().catch(() => 0);
+    }
+    if (remoteAudio) remoteAudio.muted = true;
+  } else if (remoteAudio) {
+    remoteAudio.muted = false;
+    remoteAudio.volume = on ? 1 : 0.55;
+  }
+}
+function refreshCallButtons() {
+  const c = S.call;
+  if (!c) return;
+  const mb = document.querySelector('#call-layer [data-act="mute"]');
+  if (mb) {
+    const mOff = !!c.muted || !c.micReady;
+    mb.classList.toggle('on', !!c.muted);
+    mb.innerHTML = mOff ? ICO.micOff : ICO.mic;
+    const ml = mb.nextElementSibling;
+    if (ml) ml.textContent = !c.micReady ? 'Aktifkan Mic' : c.muted ? 'Dibisukan' : 'Bisukan';
+  }
+  const sb = document.querySelector('#call-layer [data-act="speaker"]');
+  if (sb) {
+    sb.classList.toggle('on', !!c.speaker);
+    const sl = sb.nextElementSibling;
+    if (sl) sl.textContent = c.speaker ? 'Speaker Aktif' : 'Speaker';
+  }
+  const st = document.getElementById('cmic-note');
+  if (st) st.textContent = c.micError || '';
+}
 function onCallEvent(d) {
   if (d.action === 'incoming') {
-    S.call = { cid: d.customerId, role: 'callee', state: 'ringing', peer: isAdmin() ? d.customer : { name: 'Admin KWT', avatar: LOGO } };
+    S.call = { cid: d.customerId, role: 'callee', state: 'ringing', peer: isAdmin() ? d.customer : { name: 'Admin KWT', avatar: LOGO }, muted: false, speaker: false, micReady: false, micError: '' };
     drawCall();
   } else if (d.action === 'answered') {
-    if (S.call) { S.call.state = 'active'; startTimer(); drawCall(); if (S.call.role === 'caller') ensureRTC(true); }
+    if (S.call) {
+      S.call.state = 'active';
+      try { window.KwtNative?.startCallAudio?.(); } catch {}
+      startTimer(); drawCall();
+      if (S.call.role === 'caller') ensureRTC(true);
+    }
   } else if (d.action === 'signal') handleSignal(d.signal);
   else if (d.action === 'ended') endCallUI();
 }
@@ -1952,13 +2087,52 @@ function ensureRTC(offerer) {
   if (!rtcPromise) rtcPromise = startRTC(offerer).catch(e => { console.error(e); });
   return rtcPromise;
 }
+async function attachLocalMicToPC() {
+  if (!pc || !localStream) return;
+  const track = localStream.getAudioTracks()[0];
+  if (!track) return;
+  track.enabled = !S.call?.muted;
+  if (localAudioSender) {
+    await localAudioSender.replaceTrack(track).catch(() => 0);
+  } else {
+    const existing = pc.getSenders().find(s => s.track?.kind === 'audio' || (!s.track && pc.getTransceivers?.().some(tr => tr.sender === s && tr.receiver?.track?.kind === 'audio')));
+    if (existing) {
+      localAudioSender = existing;
+      await existing.replaceTrack(track).catch(() => 0);
+    } else {
+      localAudioSender = pc.addTrack(track, localStream);
+    }
+  }
+}
 async function startRTC(offerer) {
+  ensureAudioCtx();
+  try { window.KwtNative?.startCallAudio?.(); } catch {}
   try {
-    localStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-  } catch (e) { toast(micErrorMsg(e)); }
+    localStream = await acquireMicStream();
+    if (S.call) { S.call.micReady = true; S.call.micError = ''; }
+  } catch (e) {
+    const msg = micErrorMsg(e);
+    if (S.call) { S.call.micReady = false; S.call.micError = 'Mic belum aktif — ketuk tombol Mic untuk ulangi'; }
+    toast(msg);
+  }
   pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-  localStream && localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
-  pc.ontrack = e => { remoteAudio = remoteAudio || new Audio(); remoteAudio.srcObject = e.streams[0]; remoteAudio.play().catch(() => 0); };
+  localAudioSender = null;
+  if (localStream) {
+    const track = localStream.getAudioTracks()[0];
+    if (track) {
+      track.enabled = !S.call?.muted;
+      localAudioSender = pc.addTrack(track, localStream);
+    }
+  } else if (pc.addTransceiver) {
+    // Tetap buka jalur audio dua arah supaya admin bisa menyalakan mic di tengah panggilan tanpa putus
+    const tr = pc.addTransceiver('audio', { direction: 'sendrecv' });
+    localAudioSender = tr.sender;
+  }
+  refreshCallButtons();
+  pc.ontrack = e => {
+    const stream = e.streams && e.streams[0] ? e.streams[0] : new MediaStream([e.track]);
+    setupRemoteAudio(stream);
+  };
   pc.onicecandidate = e => e.candidate && S.call && api('/call/signal', 'POST', { customerId: S.call.cid, signal: { ice: e.candidate } }).catch(() => 0);
   if (offerer) {
     const o = await pc.createOffer({ offerToReceiveAudio: true });
@@ -1997,16 +2171,19 @@ function drawCall() {
   if (!c) { L.innerHTML = ''; return; }
   const peer = c.peer || {};
   const incoming = c.role === 'callee' && c.state === 'ringing';
+  const mOff = !!c.muted || (c.state === 'active' && localStream == null && !c.micReady && !!c.micError);
+  const mLbl = !c.micReady && c.micError ? 'Aktifkan Mic' : c.muted ? 'Dibisukan' : 'Bisukan';
   L.innerHTML = `
     <div class="c">
       <div class="call-badge">${ICO.lock}<span>Jalur Privat • ${esc(c.cid)}</span></div>
       <div class="callav"><i></i><i></i><i></i><img src="${peer.avatar ? imgSrc(peer.avatar) : defAv(peer.name)}" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='${defAv(peer.name)}'" alt=""></div>
       <div class="b" style="font-size:22px">${esc(peer.name || 'Pelanggan')}</div>
       <div style="opacity:.85;margin-top:6px;font-size:15px" id="ctime">${c.state === 'active' ? fmtT(callSecs) : incoming ? 'Panggilan suara masuk...' : 'Memanggil...'}</div>
+      <div id="cmic-note" style="color:#fde68a;font-size:12px;margin-top:6px;min-height:16px">${esc(c.micError || '')}</div>
     </div>
     ${c.state === 'active' ? `<div class="cbtns">
-      <div class="cbtn-col"><button class="cb plain" data-act="mute" title="Bisukan">${ICO.mic}</button><span>Bisukan</span></div>
-      <div class="cbtn-col"><button class="cb plain" data-act="speaker" title="Speaker">${ICO.speaker}</button><span>Speaker</span></div>
+      <div class="cbtn-col"><button class="cb plain ${c.muted ? 'on' : ''}" data-act="mute" title="${mLbl}">${mOff ? ICO.micOff : ICO.mic}</button><span>${mLbl}</span></div>
+      <div class="cbtn-col"><button class="cb plain ${c.speaker ? 'on' : ''}" data-act="speaker" title="Speaker">${ICO.speaker}</button><span>${c.speaker ? 'Speaker Aktif' : 'Speaker'}</span></div>
     </div>` : '<div></div>'}
     <div class="cbtns">
       ${incoming
@@ -2020,9 +2197,18 @@ function endCallUI() {
   clearInterval(callTimer);
   localStream && localStream.getTracks().forEach(t => t.stop());
   localStream = null;
+  localAudioSender = null;
   pc && pc.close(); pc = null;
   rtcPromise = null; sigChain = Promise.resolve();
-  try { window.KwtNative?.setSpeaker?.(false); } catch {}
+  disconnectRemoteAudioGraph();
+  if (remoteAudio) {
+    try { remoteAudio.pause(); remoteAudio.srcObject = null; } catch {}
+  }
+  if (callAudioCtx) {
+    try { callAudioCtx.close(); } catch {}
+    callAudioCtx = null;
+  }
+  try { window.KwtNative?.endCallAudio?.(); } catch {}
   S.call = null;
   drawCall();
   if (S.chat) openChat(S.chat.customerId, true).catch(() => 0);
@@ -2485,28 +2671,57 @@ const actions = {
   rmref: () => { S.chatRef = null; chatScreenRefresh(); },
   async startcall() {
     if (!(await preflightMic())) return;
+    ensureAudioCtx();
     const cid = S.chat.customerId;
     await api('/call/start', 'POST', { customerId: cid });
-    S.call = { cid, role: 'caller', state: 'ringing', peer: isAdmin() ? S.chat.customer : { name: 'Admin KWT', avatar: LOGO } };
+    S.call = { cid, role: 'caller', state: 'ringing', peer: isAdmin() ? S.chat.customer : { name: 'Admin KWT', avatar: LOGO }, muted: false, speaker: false, micReady: false, micError: '' };
     drawCall();
   },
   async callanswer() {
+    if (!S.call) return;
+    ensureAudioCtx();
     S.call.state = 'active';
+    try { window.KwtNative?.startCallAudio?.(); } catch {}
     ensureRTC(false); // dialog izin mikrofon muncul tepat saat tombol Angkat ditekan
     await api('/call/answer', 'POST', { customerId: S.call.cid });
     startTimer(); drawCall();
   },
   async callreject() { await api('/call/end', 'POST', { customerId: S.call.cid, reject: true }); },
   async callend() { await api('/call/end', 'POST', { customerId: S.call.cid }); },
-  mute: t => {
-    const muted = t.classList.toggle('on');
-    localStream?.getAudioTracks().forEach(a => a.enabled = !muted);
-    t.innerHTML = muted ? ICO.micOff : ICO.mic;
+  async mute() {
+    if (!S.call) return;
+    ensureAudioCtx();
+    if (!localStream || !localStream.getAudioTracks().length) {
+      try {
+        localStream = await acquireMicStream();
+        S.call.micReady = true;
+        S.call.micError = '';
+        S.call.muted = false;
+        await attachLocalMicToPC();
+        refreshCallButtons();
+        toast('Mikrofon aktif');
+      } catch (e) {
+        S.call.micReady = false;
+        S.call.micError = 'Mic belum aktif — ketuk tombol Mic untuk ulangi';
+        refreshCallButtons();
+        toast(micErrorMsg(e));
+      }
+      return;
+    }
+    S.call.muted = !S.call.muted;
+    localStream.getAudioTracks().forEach(a => { a.enabled = !S.call.muted; });
+    refreshCallButtons();
+    toast(S.call.muted ? 'Mikrofon dibisukan' : 'Mikrofon aktif');
   },
-  speaker: t => {
-    const on = t.classList.toggle('on');
+  speaker() {
+    if (!S.call) return;
+    ensureAudioCtx();
+    S.call.speaker = !S.call.speaker;
+    const on = S.call.speaker;
     try { window.KwtNative?.setSpeaker?.(on); } catch {}
-    toast(on ? 'Speaker aktif' : 'Speaker nonaktif');
+    applySpeakerProfile(on);
+    refreshCallButtons();
+    toast(on ? 'Loudspeaker aktif (suara lantang)' : 'Mode normal / earpiece aktif');
   },
 
   // Admin actions
