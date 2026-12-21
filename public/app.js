@@ -1069,20 +1069,9 @@ function notifPermState() {
   if (!('Notification' in window)) return 'unsupported';
   return Notification.permission;
 }
-function notifStatusCard(onlyIfMissing = false) {
+function notifStatusCard() {
   const st = notifPermState();
-  if (st === 'unsupported') return '';
-  if (onlyIfMissing && st === 'granted') return '';
-  if (st === 'granted') {
-    return `<div class="card row" style="gap:10px">
-      <div style="font-size:19px">🔔</div>
-      <div class="sp">
-        <div class="b" style="font-size:13px">Notifikasi Aktif</div>
-        <div class="mu" style="font-size:11.5px">Panggilan, chat, dan status pesanan tampil otomatis.</div>
-      </div>
-      <button type="button" class="xs sec" data-act="testnotif">Tes</button>
-    </div>`;
-  }
+  if (st === 'unsupported' || st === 'granted') return '';
   const title = IS_APP
     ? 'Izin notifikasi APK belum aktif'
     : (st === 'denied' ? 'Notifikasi browser diblokir' : 'Aktifkan notifikasi');
@@ -1106,7 +1095,7 @@ screens.notif = () => ({
   sub: 'Update pesanan realtime',
   html: !S.user
     ? guestBox('Masuk untuk melihat notifikasi status pesanan Anda secara realtime.')
-    : notifStatusCard(false) + (S.orders.map(o => `<div class="card tap row" data-go="odetail" data-p='{"id":"${o.id}"}'>
+    : notifStatusCard() + (S.orders.map(o => `<div class="card tap row" data-go="odetail" data-p='{"id":"${o.id}"}'>
         <div class="st-ic" style="width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--ps);font-size:18px;flex:none">🧾</div>
         <div class="sp">
           <div class="row"><b class="sp">${o.id}</b><span class="pill ${stCls(o.status)}">${o.status}</span></div>
@@ -1169,7 +1158,7 @@ screens.profil = () => {
           <button class="blue sm" data-go="chat">💬 Chat Admin${S.unread ? ` (${S.unread})` : ''}</button>
         </div>
       </div>
-      ${notifStatusCard(true)}
+      ${notifStatusCard()}
 
       <div class="section-hd"><h2>Riwayat Pesanan</h2></div>
       <div class="tabs">
@@ -1565,7 +1554,7 @@ screens.dash = () => {
     title: 'Dashboard Admin',
     sub: 'Ringkasan realtime 1 server',
     html: `
-      ${notifStatusCard(true)}
+      ${notifStatusCard()}
       <div class="adm-grid">
         <div class="stat"><div class="st-ic">${ICO.order}</div><span class="mu">Total Pesanan</span><b>${d.orders ?? 0}</b></div>
         <div class="stat blue"><div class="st-ic">${ICO.chart}</div><span class="mu">Pesanan Hari Ini</span><b>${d.today ?? 0}</b></div>
@@ -3012,10 +3001,6 @@ const actions = {
       if (p === 'granted') notifyApp('Notifikasi Aktif', 'Dering telepon, chat, dan pesanan akan tampil otomatis.', 'kwt-test');
       render();
     }).catch(() => 0);
-  },
-  testnotif: () => {
-    if (notifPermState() !== 'granted') return actions.enablenotif();
-    notifyApp('Tes Notifikasi KWT Sejahtera', 'Notifikasi telepon, chat & pesanan sudah siap!', 'kwt-test');
   },
   async startcall() {
     ensureNotifPermission();
