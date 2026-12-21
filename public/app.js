@@ -540,6 +540,11 @@ async function afterAuth(fresh = false) {
   }
   S.loading = false;
   saveRoute(S.screen, S.params);
+  if (S.user && S.token) {
+    try { window.KwtNative?.setAuth?.(S.token, S.user.role || 'customer', BASE); } catch {}
+  } else {
+    try { window.KwtNative?.clearAuth?.(); } catch {}
+  }
   connectSSE();
   render();
 }
@@ -654,6 +659,7 @@ function doLogout(silent) {
   S.token = null; S.user = null;
   localStorage.removeItem('token');
   localStorage.removeItem('kwt_role');
+  try { window.KwtNative?.clearAuth?.(); } catch {}
   try { sessionStorage.removeItem('kwt_route'); sessionStorage.removeItem('kwt_origin'); } catch {}
   S.origin = {};
   S.orders = []; S.chat = null; S.unread = 0; S.threads = []; S.attachOpen = false;
@@ -1988,12 +1994,16 @@ function playNotifChime() {
 }
 function notifyApp(title, body, tag = 'kwt-notif') {
   toast(`${title}: ${body}`);
+  if (IS_APP) {
+    // Pada APK Android, bunyi & getar dikelola langsung oleh channel kwt_general_channel (anti bunyi ganda)
+    try { window.KwtNative?.showAppNotification?.(title, body, tag); } catch {}
+    return;
+  }
   playNotifChime();
   try { navigator.vibrate?.([140, 80, 140]); } catch {}
-  try { window.KwtNative?.showAppNotification?.(title, body, tag); } catch {}
-  if (!IS_APP && 'Notification' in window && Notification.permission === 'granted' && document.visibilityState !== 'visible') {
+  if ('Notification' in window && Notification.permission === 'granted' && document.visibilityState !== 'visible') {
     try {
-      const n = new Notification(title, { body, icon: '/img/logo-kwt.png', tag });
+      const n = new Notification(title, { body, icon: '/img/logo-kwt.png', tag, silent: true });
       n.onclick = () => { try { window.focus(); } catch {} n.close(); };
     } catch {}
   }
@@ -2112,7 +2122,8 @@ function startCallAlert(peerName, cid) {
           body,
           icon: '/img/logo-kwt.png',
           tag: 'kwt-incoming-call',
-          requireInteraction: true
+          requireInteraction: true,
+          silent: true
         });
         activeWebNotif.onclick = () => {
           try { window.focus(); } catch {}
