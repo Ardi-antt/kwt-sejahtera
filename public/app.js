@@ -864,7 +864,7 @@ screens.home = () => {
           <div class="sp">
             <span class="hero-tag">🌿 ${greeting()}${S.user ? ', ' + esc(S.user.name.split(' ')[0]) : ''}</span>
             <div class="hero-title">Kelompok Wanita Tani Sejahtera</div>
-            <div class="hero-sub">Produk segar, olahan &amp; bibit langsung dari Dusun Cepaka</div>
+            <div class="hero-sub">Aneka olahan ikan, ayam &amp; bumbu siap saji khas Dusun Cepaka</div>
           </div>
         </div>
         <div class="hero-actions">
